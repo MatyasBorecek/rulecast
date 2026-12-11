@@ -22,7 +22,7 @@ export const EXIT_DRIFT = 1;
 export const EXIT_ERROR = 2;
 
 const PHASES: Record<CommandName, string> = {
-  sync: "S2" /* implemented */,
+  sync: "S4" /* implemented */,
   check: "S5",
   init: "S3" /* implemented */,
   import: "S6",

@@ -3,6 +3,22 @@
 All notable changes are listed here. The format follows Keep a Changelog; versions follow semver. Sections of
 `docs/design.md` marked [frozen] (on-disk and CLI formats) only change deliberately and are called out here.
 
+## Unreleased (0.2.0, S4)
+
+### Added
+
+- Workspace mode: `rulecast sync` reads `rulecast.config.json` (found in the cwd or an ancestor, or via `--config`),
+  user defaults, and per-repo `<git-dir>/rulecast/local.json`; `targets`, `workspace` discovery and glob positionals;
+  per-target adapters / mode / `exclude` / `extraSource` / `disabled`; summary table and `repos[]` / `summary` in `--json`.
+- Sources from git (`git+<url>#ref`, `github:org/repo#ref`) and npm (`npm:pkg@range`) with a cache, `--offline`,
+  `--concurrency`.
+- `init --workspace` prints the discovered repo list; a source on another drive is written as an absolute path.
+
+### Changed
+
+- `--json` of `sync` gains `repos[].reason` and a top-level `diagnostics` array (additive).
+- npm sources use the public registry explicitly (design 9.3).
+
 ## 0.1.0
 
 First usable release: cast one rule source into Claude Code and Cursor layouts.
@@ -29,6 +45,5 @@ First usable release: cast one rule source into Claude Code and Cursor layouts.
 
 ### Known limitations
 
-- `--source` is a local folder; git and npm sources and the consumer config (`rulecast.config.json`) are read from 0.2.0.
 - No `check`, `import`, AGENTS.md or Copilot adapters yet.
 - Open review findings are listed in docs/design.md section 16 (S3): seed CLAUDE.md vs AGENTS.md, Cursor brace globs, `--` id collisions.

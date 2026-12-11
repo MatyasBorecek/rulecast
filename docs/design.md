@@ -652,7 +652,7 @@ String shorthand and equivalent object form:
 |---|---|---|---|
 | path | `./rules-src`, `../x`, `/abs`, `C:\x` | `{"path": "./rules-src"}` | Used as is; no copy. `resolved: null`. |
 | git | `git+https://host/org/repo.git#ref`, `git+ssh://…#ref`, `github:org/repo#ref` | `{"git": "<url>", "ref": "v3", "path": "packages/rules"}` | `ref` = branch, tag or full sha; default `HEAD` of the default branch. |
-| npm | `npm:@acme/ai-rules@^3.1.0`, `npm:pkg` | `{"npm": "@acme/ai-rules", "version": "^3.1.0", "path": "rulecast"}` | Registry from the user's `.npmrc`. |
+| npm | `npm:@acme/ai-rules@^3.1.0`, `npm:pkg` | `{"npm": "@acme/ai-rules", "version": "^3.1.0", "path": "rulecast"}` | The public registry `https://registry.npmjs.org/`, passed explicitly (S4: never the user's default registry config); `RULECAST_NPM_REGISTRY` overrides it (used by tests and mirrors). |
 
 `path` selects a subfolder as the source root (default: the repo/package root).
 
@@ -826,8 +826,8 @@ and a `rulecast.source.json`. It **also writes a consumer `rulecast.config.json`
 the new folder (skipped if one exists), so `init` then `sync` works with no further setup. `init --config-only` writes
 only a consumer config (use `--workspace` to list repos found beside the cwd as `targets`; it needs `--source` or
 asks nothing and writes a `source` placeholder that `sync` reports as `E-CONFIG-NO-SOURCE`). Never overwrites: any
-existing file is skipped and listed; exit 0. Prints next steps. *(S3: `sync` does not read the consumer config yet, that
-arrives with S4, so the next-steps text says to pass `--source`.)*
+existing file is skipped and listed; exit 0. Prints next steps. *(S4: `sync` reads the consumer config; `init --workspace` prints the discovered repo list for review, and a source on
+another drive is written as an absolute path.)*
 
 ### 11.4 `rulecast import [repo]`
 
@@ -1082,3 +1082,36 @@ on Windows, macOS and Linux.
     sibling git repo and should print them for review; `init` may emit `./D:/x` when the source dir is on another drive; no
     total-path-length check on Windows; reserved skill names (`synced`, `anthropic-skills`) are not enforced. Fixed in S3:
     passthrough keys are quoted when not plain identifiers; Cursor agents emit `I-CURSOR-AGENTS-UNVERIFIED` (info).
+
+- **S4:** workspace / multi-repo mode: consumer config, user defaults, `<git-dir>/rulecast/local.json`, `targets` and
+  `workspace` discovery, glob positionals, path / git / npm sources, per-repo overlays, summary table.
+  - Precedence implemented as CLI > local.json > `targets[]` entry > consumer config > user defaults > source defaults
+    > recorded manifest mode (mode only) > built-ins. Scalars and arrays: highest layer that sets them. Adapter options
+    deep-merge across layers. `exclude` selectors are a **union** across target entry and local.json (a lower layer
+    cannot un-exclude). `disabled` / `allowNonGit`: first layer that defines them.
+  - User defaults (layer B) only contribute `source`, `adapters`, `mode`, `onUnsupported`; `namespace` is not a user default.
+  - A config found by walking up is ignored when its directory is a source root (contains `rulecast.source.json`);
+    this is the S4 simplification of "never read the consumer config from inside a source root".
+  - Unknown adapter ids: the run-level list is checked up front (`E-ADAPTER-UNKNOWN`, nothing touched); ids from
+    target / local layers are checked per repo (error for that repo only).
+  - The `extraSource` overlay is loaded lazily, cached per path, applied per target on a derived copy. A load error is a
+    per-repo error. The manifest records `source.overlay = {spec, treeHash}` (spec: repo-relative posix path, or the
+    folder name when it lies on another drive) and `source.treeHash` of the derived model.
+  - `E-SRC-PATH`: `..`, absolute paths, drive letters or NUL in the subfolder `path` of git / npm sources and in
+    `extraSource`; a subfolder that escapes the checkout through a link is refused too. (A path-kind source itself may
+    contain `..`: it is the location of the source, not a subfolder.)
+  - Resolution failure of the source is a whole-run error (exit 2, no repo touched). Cache dir: `$RULECAST_CACHE`, else
+    `%LOCALAPPDATA%\rulecast\cache` / `$XDG_CACHE_HOME/rulecast` / `~/.cache/rulecast`; entries are published by atomic
+    rename; `--offline` uses cached entries only (`E-SOURCE-OFFLINE` on a miss). git and npm are run with `execFile`
+    (no shell), `--` before URLs, `GIT_TERMINAL_PROMPT=0`; npm via `node <npm-cli.js>` with `--ignore-scripts`
+    (`RULECAST_NPM_CLI` overrides its location). Credentials and queries in specs are redacted in the manifest.
+  - New diagnostics: `E-SOURCE-FETCH`, `E-SOURCE-OFFLINE`, `E-SOURCE-BAD-SPEC`, `E-CONFIG-READ`, `E-TARGET-EXPAND`,
+    `I-DUPLICATE-TARGET`, `W-NO-TARGETS`. `--json` gains `repos[].reason` (`disabled`) and a top-level `diagnostics`
+    array (additive, `schema` stays 1).
+  - Target identity is the realpath (case-folded on Windows / macOS); duplicates are cast once, the first wins.
+  - `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other repository-location variables are stripped from the
+    environment of every git call (source cache and target repos), so running inside a git hook cannot redirect them.
+  - Known limits left for S5: a target given as a subdirectory of a repo is refused (`E-TARGET-NOT-ROOT`) rather than
+    resolved to its toplevel, so it is not deduped against that repo's root; for overlapping `targets[]` entries the
+    first matching entry's overrides win; `--json` `repos[].path` is absolute; the npm cache key does not include the
+    registry URL.

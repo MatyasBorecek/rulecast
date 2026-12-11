@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import type { Adapter, AdapterRegistry, Mode, PlannedFile } from "../adapter.js";
 import type { Diagnostic } from "../diagnostics.js";
-import type { SourceModel } from "../source/model.js";
+import type { OnUnsupported, SourceModel } from "../source/model.js";
 import { compareCodePoints } from "../source/ids.js";
 import { VERSION } from "../version.js";
 import { ExcludeMarkersError, rewriteExclude } from "./exclude.js";
@@ -22,6 +22,8 @@ export interface SourceRecord {
   kind: string;
   resolved: string | null;
   treeHash: string;
+  /** Per-repo `extraSource` overlay (design §9.2). */
+  overlay?: { spec: string; treeHash: string };
 }
 
 export interface SyncRepoOptions {
@@ -39,6 +41,7 @@ export interface SyncRepoOptions {
   /** `seed.exclude` (default true): hide seeds from git while unmodified. */
   seedExclude?: boolean;
   namespace?: string;
+  onUnsupported?: OnUnsupported;
   skillPrefix?: string;
   adapterOptions?: Record<string, Record<string, unknown>>;
   lock?: { waitMs?: number; staleMs?: number };
@@ -245,7 +248,7 @@ async function runLocked(
       enabledAdapters: opts.adapters,
       skillPrefix: opts.skillPrefix ?? "",
       mode,
-      onUnsupported: opts.model.config.onUnsupported ?? "warn",
+      onUnsupported: opts.onUnsupported ?? opts.model.config.onUnsupported ?? "warn",
       options: opts.adapterOptions?.[id] ?? {},
     });
     for (const f of res.files) {
@@ -307,7 +310,7 @@ async function runLocked(
     generation,
     tool: { name: "rulecast", version: VERSION },
     mode,
-    source: { spec: opts.source.spec, kind: opts.source.kind, resolved: opts.source.resolved, treeHash: opts.source.treeHash },
+    source: { spec: opts.source.spec, kind: opts.source.kind, resolved: opts.source.resolved, treeHash: opts.source.treeHash, ...(opts.source.overlay ? { overlay: opts.source.overlay } : {}) },
     adapters: [...opts.adapters].sort(),
     files,
     dirs: [...dirs],

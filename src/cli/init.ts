@@ -1,5 +1,5 @@
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { CliIo } from "./main.js";
 import type { ParsedCommandLine } from "./options.js";
 
@@ -114,14 +114,25 @@ export async function runInit(parsed: Run, io: CliIo): Promise<number> {
   const sourceDir = resolve(cwd, dirArg);
   const display = (abs: string): string => relative(cwd, abs).replace(/\\/g, "/") || ".";
   const out: Written = { created: [], skipped: [] };
+  /** A source spec for the config: relative when that stays on the drive, absolute otherwise (a relative path across drives is impossible). */
+  const specFor = (abs: string): string => {
+    const rel = relative(cwd, abs);
+    if (isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) return abs.replace(/\\/g, "/");
+    const posix = rel.replace(/\\/g, "/");
+    return posix === "" ? "./" : posix.startsWith("..") ? posix : `./${posix}`;
+  };
+  let discovered: string[] = [];
 
   try {
     if (!configOnly) {
       for (const [rel, text] of EXAMPLE_SOURCE) await writeNew(sourceDir, rel, text, out, display);
     }
-    const sourceSpec = sourceOpt ?? (configOnly ? `./${DEFAULT_DIR}` : `./${display(sourceDir)}`);
+    const sourceSpec = sourceOpt ?? (configOnly ? `./${DEFAULT_DIR}` : specFor(sourceDir));
     const config: Record<string, unknown> = { schema: 1, source: sourceSpec, adapters: ["claude", "cursor"] };
-    if (options["workspace"] === true) config["targets"] = await siblingRepos(cwd);
+    if (options["workspace"] === true) {
+      discovered = await siblingRepos(cwd);
+      config["targets"] = discovered;
+    }
     await writeNew(cwd, CONSUMER_CONFIG, `${JSON.stringify(config, null, 2)}\n`, out, display);
   } catch (err) {
     const message = (err as Error).message;
@@ -133,9 +144,11 @@ export async function runInit(parsed: Run, io: CliIo): Promise<number> {
   const human = (t: string) => (g.json ? io.stderr(t) : io.stdout(t));
   for (const f of out.created) human(`+ created ${f}\n`);
   for (const f of out.skipped) human(`! skipped ${f} (already exists, left untouched)\n`);
-  const spec = configOnly ? (sourceOpt ?? `./${DEFAULT_DIR}`) : `./${display(sourceDir)}`;
-  human(`\nNext steps:\n  1. Edit the example source in ${display(sourceDir)}/ (or run with --config-only to skip it).\n  2. Cast it into a repo:  rulecast sync --source ${spec} <repo>\n`);
-  human(`Note: ${CONSUMER_CONFIG} is written for later releases; \`sync\` currently needs --source.\n`);
+  if (options["workspace"] === true) {
+    human(`\nDiscovered ${discovered.length} sibling repo(s) for \`targets\` (review and edit ${CONSUMER_CONFIG}):\n`);
+    for (const r of discovered) human(`  ${r}\n`);
+  }
+  human(`\nNext steps:\n  1. Edit the example source in ${display(sourceDir)}/ (or run with --config-only to skip it).\n  2. Cast it into your repos:  rulecast sync${options["workspace"] === true ? "" : " <repo>"}\n`);
   if (g.json) io.stdout(`${JSON.stringify({ schema: 1, ok: true, created: out.created, skipped: out.skipped })}\n`);
   return 0;
 }

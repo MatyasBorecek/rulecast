@@ -12,9 +12,18 @@ export interface RepoInfo {
   commonDir?: string;
 }
 
+const GIT_LOCATION_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES"];
+
+/** Copy of `env` without the variables that redirect git to another repository (set inside git hooks). */
+export function sanitizeGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out = { ...env };
+  for (const k of Object.keys(out)) if (GIT_LOCATION_VARS.includes(k.toUpperCase())) delete out[k];
+  return out;
+}
+
 function runGit(args: string[], cwd: string): Promise<string | undefined> {
   return new Promise((res, rej) => {
-    execFile("git", args, { cwd, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
+    execFile("git", args, { cwd, windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: sanitizeGitEnv(process.env) }, (err, stdout) => {
       if (err) {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") rej(err);
         else res(undefined);
@@ -36,6 +45,20 @@ export class TargetError extends Error {
     this.code = code;
   }
 }
+
+/** Absolute git dir of the repository containing `dir`, or undefined outside a repository (or without git). */
+export async function gitDirOf(dir: string): Promise<string | undefined> {
+  try {
+    const out = await runGit(["rev-parse", "--absolute-git-dir"], dir);
+    const first = out?.split(/\r?\n/)[0];
+    return first ? first : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Case-insensitive-aware identity key for a real path. */
+export const pathKey = norm;
 
 /** Locates the repo and its git dirs for a target directory (worktrees and submodules included). */
 export async function discoverRepo(target: string): Promise<RepoInfo> {

@@ -2,7 +2,7 @@
 
 > One source of truth for your AI-agent rules and skills, cast into **many repos** at once, without leaving a trace in git.
 
-**Status:** 0.1.0, single-repo MVP. `init` and `sync` work for **Claude Code** and **Cursor** (the Cursor layout is not yet verified against official docs, see [docs/design.md](docs/design.md#61-what-each-tool-reads-today-verification-status)). Multi-repo targets, remote sources, `check` and the AGENTS.md / Copilot adapters are planned. Writing your own adapter: [docs/adapters.md](docs/adapters.md).
+**Status:** pre-0.2.0: `init` and multi-repo `sync` work for **Claude Code** and **Cursor** (the Cursor layout is not yet verified against official docs, see [docs/design.md](docs/design.md#61-what-each-tool-reads-today-verification-status)). `check` and the AGENTS.md / Copilot adapters are planned. Writing your own adapter: [docs/adapters.md](docs/adapters.md).
 
 ## The problem
 
@@ -31,7 +31,7 @@ AI config to, where the rules must stay identical and current everywhere.
 
 ## Usage
 
-Working in 0.1.0: `init`, and `sync --source <folder> [repo...]` (local folder source). The rest below is planned.
+Working: `init`, and `sync` for one repo or many (`rulecast.config.json`, `targets`, `workspace`, globs; sources from a folder, git or npm). `check`, `import` and the AGENTS.md / Copilot adapters are planned.
 
 ```sh
 npx rulecast init                        # scaffold a source folder and a config pointing at it
