@@ -6,7 +6,7 @@ import { cli, DEFAULT_SOURCE, FLAGS, git, listAll, makeRepo, makeSource, read, s
 
 const has = (p: string) => stat(p).then(() => true, () => false);
 const actions = (r: { entries: { action: string; path: string }[] }) => r.entries.map((e) => `${e.action} ${e.path}`);
-const manifest = async (dir: string) => JSON.parse(await read(dir, ".git/rulecast/manifest.json")) as { files: Record<string, { pendingHash?: string }> };
+const manifest = async (dir: string) => JSON.parse(await read(dir, ".git/rulecast/manifest.json")) as { files: Record<string, { pendingHash?: string; deleted?: boolean }> };
 const G = ".fake/rules/rulecast/general.md";
 const N = ".fake/rules/rulecast/style/naming.md";
 
@@ -84,9 +84,23 @@ test("H6 seed lifecycle: updates while untouched, adopted once edited, not recre
 
     await rm(join(repo.dir, "CLAUDE.md"));
     const r3 = await sync(repo.dir, await src.load());
-    assert.ok(actions(r3).includes("forget CLAUDE.md"), actions(r3).join("\n"));
+    assert.ok(!actions(r3).includes("create CLAUDE.md"), actions(r3).join("\n"));
     assert.equal(await has(join(repo.dir, "CLAUDE.md")), false, "not recreated in the run that notices the deletion");
+    assert.equal((await manifest(repo.dir)).files["CLAUDE.md"]?.deleted, true, "a tombstone remembers the deletion");
+    assert.doesNotMatch(await read(repo.dir, ".git/info/exclude"), /CLAUDE/);
+
+    // The next runs must not recreate it either (design §5 seed table).
+    for (let i = 0; i < 2; i++) {
+      const again = await sync(repo.dir, await src.load());
+      assert.ok(!actions(again).includes("create CLAUDE.md"), actions(again).join("\n"));
+      assert.equal(await has(join(repo.dir, "CLAUDE.md")), false);
+    }
+
+    // Re-creating the file by hand makes it the user's: the tombstone is dropped and the file is never touched.
+    await write(repo.dir, "CLAUDE.md", "# mine again\n");
+    await sync(repo.dir, await src.load());
     assert.equal((await manifest(repo.dir)).files["CLAUDE.md"], undefined);
+    assert.equal(await read(repo.dir, "CLAUDE.md"), "# mine again\n");
   }));
 
 test("H6b seed adoption: a user-edited seed is never touched again and leaves the exclude block", () =>

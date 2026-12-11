@@ -255,7 +255,7 @@ mode it is excluded from git *only while its hash still equals the manifest hash
 |---|---|
 | in manifest, disk == manifest hash, planned content changed | `update` (it is still ours; `check` reports `stale`) |
 | in manifest, disk ≠ manifest hash (user edited) | **adoption**: entry and exclude line dropped, the file is the user's (shows as untracked in `git status`: "this file is now yours, commit it"). Not drift. |
-| in manifest, file missing | the user removed it: drop the entry, **do not recreate**, not drift |
+| in manifest, file missing | the user removed it: **do not recreate**, not drift. S3: for a seed the entry stays as a tombstone (`deleted: true`, no hash) so later syncs do not recreate it either; the tombstone is not excluded and is dropped if the user re-creates the file |
 | in manifest, its adapter is no longer configured | de-listed and un-excluded, never deleted, not `orphaned` |
 | not in manifest, exists | `skip-exists`, silent |
 | not in manifest, missing | `create` |
@@ -293,15 +293,15 @@ Hard safety rules (engine, tested):
 | Fact | Status |
 |---|---|
 | Claude Code loads `.claude/rules/**/*.md` **recursively**; no frontmatter = always loaded at launch; only `paths` (globs) frontmatter is read; unknown fields ignored | Confirmed (Claude Code docs, memory page) |
-| Claude Code skills: `.claude/skills/<name>/SKILL.md`, **flat** (only one level documented) | Confirmed; no namespacing by folder |
-| Claude Code subagents: `.claude/agents/**/*.md` scanned **recursively**, identity = `name` frontmatter, names must be unique | Confirmed |
+| Claude Code skills: `.claude/skills/<name>/SKILL.md`, **flat** (only one level documented). The folder name is the default identity; a frontmatter `name`, when set, becomes the invoke name. Reserved names: `synced`, `anthropic-skills` | Confirmed (S3); no namespacing by folder |
+| Claude Code subagents: `.claude/agents/**/*.md` scanned **recursively**, identity = `name` frontmatter (`name` and `description` required), names must be unique (on a duplicate one wins) | Confirmed |
 | Claude Code `CLAUDE.md` at root or `.claude/CLAUDE.md`, `@path` imports (max 4 hops), `CLAUDE.local.md` is not auto-ignored | Confirmed |
-| Claude Code reads `AGENTS.md` | **Unconfirmed** (not in agents.md's list). Design assumes it does not; the Claude adapter's seed `CLAUDE.md` `@AGENTS.md`-imports it when the `agentsmd` adapter is enabled (an explicit import works either way) |
-| Tools read git-excluded files (stealth mode) | **Unverified per tool**: local editors/CLIs normally read the working tree regardless of git ignore, but indexing features (Cursor) may honour ignore rules, and Copilot cloud agent / code review run on the *pushed* repo, which never contains stealth files. Checklist item in §15; diagnostic `I-STEALTH-INERT` is emitted for Copilot in stealth mode |
+| Claude Code reads `AGENTS.md` | **Confirmed (S3, Claude Code docs)**: only as a fallback, when no `CLAUDE.md`, `CLAUDE.local.md` or `.claude/CLAUDE.md` exists. Because rulecast seeds a `CLAUDE.md`, the seed `@AGENTS.md`-imports it when the `agentsmd` adapter is enabled (imports work, max 4 hops) |
+| Tools read git-excluded files (stealth mode) | **Unverified per tool** (S3: the Claude Code docs do not say; the working tree is read directly, so it very likely works): local editors/CLIs normally read the working tree regardless of git ignore, but indexing features (Cursor) may honour ignore rules, and Copilot cloud agent / code review run on the *pushed* repo, which never contains stealth files. Checklist item in §15; diagnostic `I-STEALTH-INERT` is emitted for Copilot in stealth mode |
 | Copilot: `.github/copilot-instructions.md`; `.github/instructions/**/NAME.instructions.md` (subdirs allowed) with `applyTo` (comma separated globs) and optional `excludeAgent`; reads `AGENTS.md` (nearest wins). Path-specific files only apply to cloud agent and code review on GitHub.com | Confirmed (GitHub docs) |
 | Copilot custom agents `.github/agents/*.agent.md`, skills `.github/skills/` | **Unconfirmed** officially; ruler's README lists both. Gate behind adapter capability flags, verify in S3/S6 |
 | AGENTS.md: plain Markdown, nearest file wins | Confirmed (agents.md) |
-| Cursor: `.cursor/rules/*.mdc` with `description`, `globs`, `alwaysApply`; four rule types as in §4; subfolders; `.cursor/agents/`; reads `AGENTS.md` | **Unverified**: cursor.com/docs/rules answered with a redirect to a foreign host during S0 and was not followed. The knowledge above is from memory plus ruler's README (`.cursor/agents/`). **S3 must verify before coding the Cursor adapter** (checklist in §15) |
+| Cursor: `.cursor/rules/*.mdc` with `description`, `globs`, `alwaysApply`; four rule types as in §4; subfolders; `.cursor/agents/`; reads `AGENTS.md` | **Still unverified after S3**: the cursor.com docs again answered with a redirect to a foreign host and were not followed. Only secondary sources were seen: `.mdc` with `description`/`globs`/`alwaysApply`, four rule types, plain `.md` without frontmatter ignored, reports that a `RULE.md`-folder format does not work. Subfolders, `.cursor/agents/`, skills, `AGENTS.md` reading and `globs` as string vs list are **not confirmed**, so the adapter ships the safe flat layout and emits agents behind an *unverified* flag. The maintainer must check with an installed Cursor (§15) |
 
 Because several facts are unverified, each adapter exposes its layout as **data** (`namespace` strategy, capability
 flags, file extension) rather than scattering paths through code, so a wrong assumption is a one-line fix plus
@@ -323,9 +323,10 @@ Namespacing exceptions (tools whose loader is flat):
 - **Claude skills** are flat, so there is no folder to own. A managed skill occupies `.claude/skills/<name>/`;
   ownership comes from the **manifest**, not the path. If `<name>/` exists and is not in the manifest →
   `skip-collision` for the *whole skill directory* + warning (§5 step 0). Optional `adapters.claude.skillPrefix`
-  (e.g. `"rc-"`) renames the **folder** to `rc-<name>`; `SKILL.md` bytes are passthrough, so its `name:` is unchanged.
-  Whether Claude Code identifies a skill by folder or by `name` is an open check (§15); if by `name`, the prefix
-  avoids only folder clashes and this option is dropped. Agents: the engine warns `W-AGENT-NAME-CLASH` if another
+  (e.g. `"rc-"`) renames the **folder** to `rc-<folder>`; `SKILL.md` bytes are passthrough. **Decided in S3:** Claude
+  Code uses the folder name as the invoke name unless `SKILL.md` sets `name:`. So the prefix always avoids folder
+  clashes, and it also renames the command for skills without `name:`; a skill that sets `name:` keeps its invoke
+  name, so a clash on `name` is not avoided by the prefix. The option stays. Agents: the engine warns `W-AGENT-NAME-CLASH` if another
   `.claude/agents/**` file in the repo has the same `name` (agent identity is `name`, not the path).
 - Any adapter whose subfolder support turns out to be false falls back to a **filename prefix** `<ns>--<id>`. The
   prefix form is also covered by the pruning rules because pruning is manifest-driven, not pattern-driven.
@@ -825,7 +826,8 @@ and a `rulecast.source.json`. It **also writes a consumer `rulecast.config.json`
 the new folder (skipped if one exists), so `init` then `sync` works with no further setup. `init --config-only` writes
 only a consumer config (use `--workspace` to list repos found beside the cwd as `targets`; it needs `--source` or
 asks nothing and writes a `source` placeholder that `sync` reports as `E-CONFIG-NO-SOURCE`). Never overwrites: any
-existing file is skipped and listed; exit 0. Prints next steps.
+existing file is skipped and listed; exit 0. Prints next steps. *(S3: `sync` does not read the consumer config yet, that
+arrives with S4, so the next-steps text says to pass `--source`.)*
 
 ### 11.4 `rulecast import [repo]`
 
@@ -1010,18 +1012,18 @@ on Windows, macOS and Linux.
 
 ## 15. Open questions (to settle in the named phase)
 
-1. **Cursor layout (S3, blocking):** confirm from official Cursor docs (or an installed Cursor): `.mdc` subfolder
+1. **Cursor layout (S3, NOT settled, needs a maintainer with an installed Cursor):** confirm from official Cursor docs (or an installed Cursor): `.mdc` subfolder
    support under `.cursor/rules/`, frontmatter keys, whether `.md` is accepted, `.cursor/agents/` format, skills,
    `AGENTS.md` handling. Until verified the Cursor adapter ships the prefix layout (`<ns>--<id>.mdc`, which is safe
    either way) and agents/skills stay off.
 2. **Copilot agents/skills paths (S6):** verify `.github/agents/*.agent.md` and `.github/skills/` against GitHub docs.
-3. **Claude Code and AGENTS.md (S3/S6):** confirm whether it reads `AGENTS.md`; affects the `@AGENTS.md` seed line.
-3a. **Skill identity (S3):** whether Claude Code identifies a skill by folder name or by frontmatter `name` (affects
-   `skillPrefix` and collision handling).
+3. ~~**Claude Code and AGENTS.md**~~ settled in S3: read only when no `CLAUDE.md` exists; the seed import stays (§6.1).
+3a. ~~**Skill identity**~~ settled in S3: folder name by default, frontmatter `name` overrides (§6.2).
 3b. **Tools reading git-excluded files (S3/S6):** confirm each tool still loads files hidden by `.git/info/exclude`
    (some indexers honour ignore files); drives `I-STEALTH-INERT`.
-3c. **Offline fallback owner for Cursor verification (S3):** if the docs are unreachable, the maintainer verifies
-   with an installed Cursor and records the result in this section.
+3c. **Offline fallback owner for Cursor verification (S3):** the docs were unreachable (redirect to a foreign host), so
+   the maintainer verifies with an installed Cursor and records the result in §6.1. Switching the layout is a change
+   to `CURSOR_LAYOUT` plus a golden update.
 4. **Lockfile (post-1.0):** currently none; revisit if floating refs bite in CI.
 5. **Simulating missing features** (skills as rules for Cursor) – deliberate non-goal, revisit after 1.0.
 6. **MCP/hooks/permissions** – out of scope until there is real demand.
@@ -1053,3 +1055,30 @@ on Windows, macOS and Linux.
   - Known gaps (S3): directories created by a crashed run are recorded in `dirs` only by the next successful run (so they are
     not pruned later); `--dry-run` does not validate the exclude markers; in-repo symlinks at a planned path are tolerated
     (only links leading outside the repo are `E-UNSAFE-PATH`); worktree exclude union always includes other worktrees' seeds.
+- **S3:** Claude Code and Cursor adapters (`src/adapters/`), the default registry, `rulecast init`, 0.1.0 packaging and
+  `docs/adapters.md`. No change to the frozen CLI surface or file formats except the additive field below.
+  - **Manifest (§7.2, additive):** a seed entry may carry `deleted: true` (no hash) as a tombstone. A seed that was
+    deleted by the user is not recreated by later syncs (it was recreated one run later in S2). The tombstone stays
+    in the manifest, is left out of the exclude block, and is dropped when the user re-creates the file (then it is
+    theirs). Schema stays 1; older readers ignore the field.
+  - **Claude layout verified** against Claude Code docs (§6.1). AGENTS.md is read only when no CLAUDE.md exists.
+    **Cursor layout remains unverified** (§6.1, §15 item 1): flat `<ns>--<id>.mdc`; agents under
+    `.cursor/agents/<ns>/` are flagged unverified; skills are skipped with `W-SKILL-UNSUPPORTED`.
+  - **skillPrefix** semantics settled (§6.2). New codes: `W-RULE-DEGRADED` (requestable rule on Claude loads always;
+    `requestable: "skip"` drops it), `W-RULE-UNSUPPORTED`, `W-SKILL-UNSUPPORTED`, `W-RULE-PASSTHROUGH-IGNORED`.
+  - `sync` with no adapters configured defaults to `claude` and `cursor` (those present in the registry).
+  - `init` writes the consumer `rulecast.config.json` as §11.3 says, but `sync` does not read it before S4.
+  - Engine fixes: identical files planned by several adapters (docs) are collapsed, differing ones are
+    `E-PLAN-DUPLICATE`; `--dry-run` validates the exclude markers; directories a crashed run created are recorded
+    in the write-ahead manifest so they are pruned later.
+  - Known gaps carried to later phases: the worktree exclude union always includes other worktrees' seeds; manifests
+    of deleted worktrees are not dropped; a small lock-takeover race remains when two processes take over a stale
+    lock at the same moment; in-repo symlinks at a planned path are tolerated; `--source` is a local path only until S4;
+    `W-AGENT-NAME-CLASH` and `I-STEALTH-INERT` are not emitted yet.
+  - Review findings (S3) left open: the seed `CLAUDE.md` stub can shadow a hand-written `AGENTS.md` (Claude Code reads
+    `AGENTS.md` only when no `CLAUDE.md` exists; the adapter cannot see the repo, so the fix belongs in the engine or the
+    AGENTS.md adapter, S6); Cursor `globs` are comma-joined, which is ambiguous for brace globs containing commas; rule ids
+    `a/b` and `a--b` collide on the flat Cursor path (fails closed with `E-PLAN-DUPLICATE`); `init --workspace` lists every
+    sibling git repo and should print them for review; `init` may emit `./D:/x` when the source dir is on another drive; no
+    total-path-length check on Windows; reserved skill names (`synced`, `anthropic-skills`) are not enforced. Fixed in S3:
+    passthrough keys are quoted when not plain identifiers; Cursor agents emit `I-CURSOR-AGENTS-UNVERIFIED` (info).

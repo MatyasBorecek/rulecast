@@ -205,8 +205,16 @@ export async function buildPlan(input: PlanInput): Promise<Plan> {
 
     if (kind === "seed") {
       if (entry?.kind === "seed") {
-        if (!disk.exists) {
-          entries.push({ ...base, action: "forget", reason: "seed was deleted locally; not recreated" });
+        if (entry.deleted) {
+          if (!disk.exists) {
+            entries.push({ ...base, action: "unchanged", reason: "seed was deleted by the user; not recreated" });
+            next[path] = { ...entry };
+          } else {
+            entries.push({ ...base, action: "forget", reason: "seed was re-created by the user; it is now theirs" });
+          }
+        } else if (!disk.exists) {
+          entries.push({ ...base, action: "unchanged", reason: "seed was deleted by the user; not recreated" });
+          next[path] = { kind: "seed", adapter, origin: f.origin, deleted: true };
         } else if (disk.hash === entry.hash) {
           if (hash === entry.hash) {
             entries.push({ ...base, action: "unchanged", reason: "seed is current", hash });

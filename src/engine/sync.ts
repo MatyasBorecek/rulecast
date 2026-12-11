@@ -122,7 +122,7 @@ const parentsOf = (path: string): string[] => {
 /** Every manifest path that a repo contributes to the shared exclude block. */
 function excludePaths(files: Record<string, ManifestEntry>, seedExclude: boolean): string[] {
   return Object.entries(files)
-    .filter(([, e]) => e.kind === "managed" || seedExclude)
+    .filter(([, e]) => e.deleted !== true && (e.kind === "managed" || seedExclude))
     .map(([p]) => p);
 }
 
@@ -146,6 +146,10 @@ async function otherWorktreePaths(repo: RepoInfo): Promise<string[]> {
 }
 
 const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+
+function contentBytes(f: PlannedFile): Uint8Array {
+  return typeof f.content === "string" ? new TextEncoder().encode(f.content) : f.content;
+}
 
 async function readOptional(file: string): Promise<string | undefined> {
   try {
@@ -245,6 +249,12 @@ async function runLocked(
       options: opts.adapterOptions?.[id] ?? {},
     });
     for (const f of res.files) {
+      const prior = planned.find((p) => p.path === f.path);
+      if (prior) {
+        const same = prior.ownership === f.ownership && Buffer.from(contentBytes(prior)).equals(Buffer.from(contentBytes(f)));
+        if (!same) return fail(displayPath, "E-PLAN-DUPLICATE", `adapters \`${adapterOf.get(f.path)}\` and \`${id}\` both plan \`${f.path}\` with different content`, diagnostics);
+        continue;
+      }
       planned.push(f);
       adapterOf.set(f.path, id);
     }
@@ -281,7 +291,14 @@ async function runLocked(
   }
 
   const base: Omit<RepoResult, "status" | "error"> = { path: displayPath, mode, entries: plan.entries, counts: countEntries(plan.entries), diagnostics };
-  if (opts.dryRun) return { ...base, status: "ok", error: null };
+  if (opts.dryRun) {
+    if (repo.isGit) {
+      // Validate the exclude block markers even when nothing is written, so --dry-run predicts a real run.
+      const mine = mode === "stealth" ? excludePaths(plan.files, seedExclude) : [];
+      rewriteExclude((await readOptional(join(repo.commonDir as string, "info", "exclude"))) ?? "", mine);
+    }
+    return { ...base, status: "ok", error: null };
+  }
 
   // ---- apply -------------------------------------------------------------------------------------------------
   const generation0 = Math.max(mStealth?.generation ?? 0, mCommit?.generation ?? 0);
@@ -297,6 +314,17 @@ async function runLocked(
   });
   const dirs = new Set<string>(prev?.dirs ?? []);
   let generation = generation0;
+  // Directories this run is about to create are recorded in the write-ahead manifest, so a crash
+  // between mkdir and the final manifest still leaves them prunable later (design §7.2).
+  for (const e of plan.entries) {
+    if (e.action !== "create" && e.action !== "update") continue;
+    const missing: string[] = [];
+    for (const parent of parentsOf(e.path)) {
+      if (await lstat(absolute(repo.root, parent)).then(() => true, () => false)) break;
+      missing.push(parent);
+    }
+    for (const m of missing) dirs.add(m);
+  }
 
   // Exclude text is computed (and validated) before the first write, so bad markers abort cleanly.
   let excludeFile: string | undefined;
@@ -393,6 +421,9 @@ async function runLocked(
   }
 
   generation += 1;
+  for (const d of [...dirs]) {
+    if (!(await lstat(absolute(repo.root, d)).then((s) => s.isDirectory(), () => false))) dirs.delete(d);
+  }
   const finalManifest = makeManifest(finalFiles, dirs, generation);
   const existing = needsWriteAhead ? undefined : prev;
   if (!existing || manifestFingerprint(finalManifest) !== manifestFingerprint({ ...existing, files: plan.resolved }) || moved || needsWriteAhead) {

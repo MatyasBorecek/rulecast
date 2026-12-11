@@ -8,3 +8,4 @@ export * from "./adapter.js";
 export { syncRepo, countEntries, sourceTreeHash } from "./engine/sync.js";
 export type { RepoResult, RepoCounts, SyncRepoOptions, SourceRecord } from "./engine/sync.js";
 export { buildPlan } from "./engine/plan.js";
+export * from "./adapters/index.js";

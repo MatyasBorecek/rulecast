@@ -16,6 +16,8 @@ export interface ManifestEntry {
   adapter: string;
   origin: string;
   pendingHash?: string;
+  /** Seed tombstone: the user deleted the seed; it is not recreated (design §5). */
+  deleted?: boolean;
 }
 
 export interface Manifest {
@@ -72,6 +74,7 @@ export function parseManifest(text: string, where: string): Manifest {
       adapter: typeof e["adapter"] === "string" ? e["adapter"] : "",
       origin: typeof e["origin"] === "string" ? e["origin"] : "",
       ...(e["pendingHash"] !== undefined ? { pendingHash: e["pendingHash"] as string } : {}),
+      ...(e["deleted"] === true ? { deleted: true } : {}),
     };
   }
   const dirs: string[] = [];
@@ -113,6 +116,7 @@ export function serializeManifest(m: Manifest): string {
       adapter: e.adapter,
       origin: e.origin,
       ...(e.pendingHash !== undefined ? { pendingHash: e.pendingHash } : {}),
+      ...(e.deleted === true ? { deleted: true } : {}),
     };
   }
   const out = {

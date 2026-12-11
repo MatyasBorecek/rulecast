@@ -1,0 +1,8 @@
+---
+description: "Naming"
+globs: "src/**/*.ts,test/**/*.ts"
+alwaysApply: false
+---
+<!-- managed by rulecast; edit the source, not this file -->
+
+Use camelCase.

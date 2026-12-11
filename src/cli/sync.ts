@@ -90,7 +90,7 @@ export async function runSync(parsed: Run, io: CliIo): Promise<number> {
   const registry: AdapterRegistry = io.registry ?? new Map();
   const adapterList = typeof options["adapters"] === "string"
     ? options["adapters"].split(",").map((a) => a.trim()).filter(Boolean)
-    : (model.config.adapters ?? []);
+    : (model.config.adapters ?? ["claude", "cursor"].filter((a) => registry.has(a)));
   if (adapterList.length === 0) return fatal(io, json, "E-CONFIG-NO-ADAPTERS", "no adapters selected", "pass --adapters a,b or set `adapters` in the source config");
   for (const a of adapterList) if (!registry.has(a)) return fatal(io, json, "E-ADAPTER-UNKNOWN", `unknown adapter \`${a}\``);
 

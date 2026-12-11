@@ -1,0 +1,17 @@
+[
+  {
+    "code": "W-RULE-DEGRADED",
+    "severity": "warning",
+    "origin": "rules/api/design.md"
+  },
+  {
+    "code": "W-RULE-PASSTHROUGH-IGNORED",
+    "severity": "warning",
+    "origin": "rules/collide.md"
+  },
+  {
+    "code": "W-RULE-UNSUPPORTED",
+    "severity": "warning",
+    "origin": "rules/manual-only.md"
+  }
+]

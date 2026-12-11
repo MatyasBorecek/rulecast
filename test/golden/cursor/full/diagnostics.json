@@ -1,0 +1,12 @@
+[
+  {
+    "code": "W-SKILL-UNSUPPORTED",
+    "severity": "warning",
+    "origin": "skills/release-notes"
+  },
+  {
+    "code": "I-CURSOR-AGENTS-UNVERIFIED",
+    "severity": "info",
+    "origin": "agents/reviewer.md"
+  }
+]

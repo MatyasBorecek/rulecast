@@ -3,7 +3,9 @@ import { parseCommandLine } from "./options.js";
 import type { CommandName } from "./options.js";
 import { VERSION } from "../version.js";
 import type { AdapterRegistry } from "../adapter.js";
+import { runInit } from "./init.js";
 import { runSync } from "./sync.js";
+import { createDefaultRegistry } from "../adapters/index.js";
 
 /** Everything the CLI touches in the outside world, so tests can run it in-process. */
 export interface CliIo {
@@ -11,7 +13,7 @@ export interface CliIo {
   stderr: (text: string) => void;
   cwd: string;
   env: Record<string, string | undefined>;
-  /** Adapters available to `sync`. Real adapters arrive in S3; tests inject fakes. Default: none. */
+  /** Adapters available to `sync`. Default: the built-in registry (claude, cursor); tests inject fakes. */
   registry?: AdapterRegistry;
 }
 
@@ -22,7 +24,7 @@ export const EXIT_ERROR = 2;
 const PHASES: Record<CommandName, string> = {
   sync: "S2" /* implemented */,
   check: "S5",
-  init: "S3",
+  init: "S3" /* implemented */,
   import: "S6",
 };
 
@@ -44,7 +46,8 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       io.stderr(`E-USAGE: ${parsed.message}\n${usageLine(parsed.command)}\nRun \`rulecast ${parsed.command ?? ""}${parsed.command ? " " : ""}--help\` for details.\n`);
       return EXIT_ERROR;
     case "run": {
-      if (parsed.command === "sync") return runSync(parsed, io);
+      if (parsed.command === "sync") return runSync(parsed, { ...io, registry: io.registry ?? createDefaultRegistry() });
+      if (parsed.command === "init") return runInit(parsed, io);
       const message = `\`rulecast ${parsed.command}\` is not implemented yet (planned for phase ${PHASES[parsed.command]}).`;
       if (parsed.global.json) {
         io.stdout(`${JSON.stringify({ schema: 1, ok: false, error: { code: "E-NOT-IMPLEMENTED", message } })}\n`);

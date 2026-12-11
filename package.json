@@ -1,10 +1,10 @@
 {
   "name": "rulecast",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "One source of truth for AI-agent rules and skills, cast into Claude Code, Cursor, AGENTS.md and Copilot across every repo.",
   "type": "module",
   "bin": { "rulecast": "./dist/cli.js" },
-  "files": ["dist", "schema"],
+  "files": ["dist", "schema", "docs", "CHANGELOG.md"],
   "engines": { "node": ">=20" },
   "scripts": {
     "clean": "node scripts/clean.mjs",
