@@ -33,3 +33,46 @@ jobs:
       - run: npm test
       - name: Smoke test the built CLI
         run: node -e "const {spawnSync:s}=require('node:child_process');const v=s('node',['dist/cli.js','--version']);const c=s('node',['dist/cli.js','check','--json']);process.exit(v.status===0&&c.status===2&&JSON.parse(c.stdout).ok===false?0:1)"
+
+  action:
+    name: action / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fixture source and repo
+        shell: bash
+        run: |
+          set -e
+          ws="$RUNNER_TEMP/rulecast-ws"
+          mkdir -p "$ws/source/rules" "$ws/todo-api"
+          printf '{"schema":1,"name":"acme-shop-rules"}' > "$ws/source/rulecast.source.json"
+          printf -- '---\ndescription: General rules\nalwaysApply: true\n---\nKeep functions small.\n' > "$ws/source/rules/general.md"
+          git -C "$ws/todo-api" init -q
+          echo "WS=$ws" >> "$GITHUB_ENV"
+      - name: Check before sync (drift expected)
+        id: before
+        continue-on-error: true
+        uses: ./
+        with:
+          source: ${{ env.WS }}/source
+          targets: ${{ env.WS }}/todo-api
+      - name: Expect exit 1
+        shell: bash
+        run: test "${{ steps.before.outputs.exit-code }}" = "1" && test "${{ steps.before.outcome }}" = "failure"
+      - name: Sync
+        shell: bash
+        run: node dist/cli.js sync --source "$WS/source" "$WS/todo-api"
+      - name: Check after sync (clean)
+        id: after
+        uses: ./
+        with:
+          source: ${{ env.WS }}/source
+          targets: ${{ env.WS }}/todo-api
+          args: --strict
+      - name: Expect exit 0
+        shell: bash
+        run: test "${{ steps.after.outputs.exit-code }}" = "0"

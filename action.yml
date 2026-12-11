@@ -1,0 +1,90 @@
+name: rulecast check
+description: Fail the job when repos have drifted from their rulecast source (missing, modified, stale, orphaned or diverged files).
+author: rulecast contributors
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  source:
+    description: Source spec (a path, `git+<url>#<ref>`, `github:org/repo#ref` or `npm:pkg@version`). Empty = read it from rulecast.config.json.
+    required: false
+    default: ""
+  targets:
+    description: Target repos or globs, one per line (or separated by spaces). Empty = the config's `targets` / `workspace`, else the current directory.
+    required: false
+    default: ""
+  args:
+    description: Extra arguments for `rulecast check`, separated by spaces, e.g. `--strict --require-pinned`.
+    required: false
+    default: ""
+  node-version:
+    description: Node.js version used to run rulecast (20 or later).
+    required: false
+    default: "22"
+
+outputs:
+  exit-code:
+    description: "Exit code of rulecast check: 0 clean, 1 drift, 2 error."
+    value: ${{ steps.check.outputs.exit-code }}
+  report:
+    description: Path of the `check --json` report file.
+    value: ${{ steps.check.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    # The repo's own pinned rulecast (a devDependency) wins; otherwise the CLI is built from this action's checkout,
+    # so the action ref and the CLI version are the same.
+    - name: Prepare rulecast
+      id: cli
+      shell: bash
+      run: |
+        if [ -e node_modules/.bin/rulecast ]; then
+          echo "runner=local" >> "$GITHUB_OUTPUT"
+        else
+          (cd "$GITHUB_ACTION_PATH" && npm ci --no-audit --no-fund --ignore-scripts >&2 && npm run --silent build >&2)
+          echo "runner=action" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: rulecast check
+      id: check
+      shell: bash
+      env:
+        RC_SOURCE: ${{ inputs.source }}
+        RC_TARGETS: ${{ inputs.targets }}
+        RC_ARGS: ${{ inputs.args }}
+        RC_RUNNER: ${{ steps.cli.outputs.runner }}
+      run: |
+        set +e
+        cmd=()
+        if [ "$RC_RUNNER" = "local" ]; then cmd=(npx --no-install rulecast); else cmd=(node "$GITHUB_ACTION_PATH/dist/cli.js"); fi
+        argv=(check --json)
+        if [ -n "$RC_SOURCE" ]; then argv+=(--source "$RC_SOURCE"); fi
+        read -r -a extra <<< "$RC_ARGS"
+        argv+=("${extra[@]}")
+        while IFS= read -r line; do
+          read -r -a parts <<< "$line"
+          argv+=("${parts[@]}")
+        done <<< "$RC_TARGETS"
+        report="${RUNNER_TEMP:-.}/rulecast-check.json"
+        "${cmd[@]}" "${argv[@]}" > "$report"
+        code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        node "$GITHUB_ACTION_PATH/scripts/action-summary.mjs" "$report" "$code" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || echo "::warning title=rulecast::could not render the job summary"
+
+    # A separate step so the outputs above are always recorded before the action fails.
+    - name: Fail on drift or error
+      shell: bash
+      env:
+        RC_CODE: ${{ steps.check.outputs.exit-code }}
+      run: |
+        if [ "$RC_CODE" = "0" ]; then exit 0; fi
+        if [ "$RC_CODE" = "1" ]; then echo "::error title=rulecast::drift found (see the job summary)"; exit 1; fi
+        echo "::error title=rulecast::rulecast check failed with exit code $RC_CODE"
+        exit "${RC_CODE:-2}"

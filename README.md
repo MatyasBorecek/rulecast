@@ -2,7 +2,7 @@
 
 > One source of truth for your AI-agent rules and skills, cast into **many repos** at once, without leaving a trace in git.
 
-**Status:** pre-0.2.0: `init` and multi-repo `sync` work for **Claude Code** and **Cursor** (the Cursor layout is not yet verified against official docs, see [docs/design.md](docs/design.md#61-what-each-tool-reads-today-verification-status)). `check` and the AGENTS.md / Copilot adapters are planned. Writing your own adapter: [docs/adapters.md](docs/adapters.md).
+**Status:** pre-1.0: `init`, multi-repo `sync`, `check` and `import` work for **Claude Code**, **Cursor**, **AGENTS.md** and **Copilot** (the Cursor layout is not yet verified against official docs, see [docs/design.md](docs/design.md#61-what-each-tool-reads-today-verification-status)). Writing your own adapter: [docs/adapters.md](docs/adapters.md).
 
 ## The problem
 
@@ -31,7 +31,7 @@ AI config to, where the rules must stay identical and current everywhere.
 
 ## Usage
 
-Working: `init`, and `sync` for one repo or many (`rulecast.config.json`, `targets`, `workspace`, globs; sources from a folder, git or npm). `check`, `import` and the AGENTS.md / Copilot adapters are planned.
+Working: `init`, `sync` for one repo or many (`rulecast.config.json`, `targets`, `workspace`, globs; sources from a folder, git or npm), `check` (drift report, exit 0 / 1 / 2, `--json`) and `import`. For a CI gate there is a GitHub Action: see [docs/ci.md](docs/ci.md).
 
 ```sh
 npx rulecast init                        # scaffold a source folder and a config pointing at it

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { main } from "../src/cli/main.js";
@@ -97,24 +100,20 @@ test("a flag from another command is unknown here", async () => {
   assert.equal((await run("init", "--force")).code, 2);
 });
 
-test("stubs print E-NOT-IMPLEMENTED and exit 2", async () => {
-  for (const c of COMMANDS.filter((x) => x !== "sync" && x !== "init" && x !== "import")) {
-    const r = await run(...minimal(c));
-    assert.equal(r.code, 2, c);
-    assert.equal(r.out, "");
-    assert.match(r.err, new RegExp(`^E-NOT-IMPLEMENTED: .*${c}.*not implemented yet`));
+test("check without a source prints one JSON error document to stdout", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rulecast-cli-"));
+  try {
+    const r = await run("check", "--json", "--cwd", dir);
+    assert.equal(r.code, 2);
+    const doc = JSON.parse(r.out) as { schema: number; ok: boolean; error: { code: string; message: string } };
+    assert.equal(doc.schema, 1);
+    assert.equal(doc.ok, false);
+    assert.equal(doc.error.code, "E-CONFIG-NO-SOURCE");
+    assert.equal(r.out.trim().split("\n").length, 1);
+    assert.match(r.err, /E-CONFIG-NO-SOURCE/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("stub with --json prints one JSON error document to stdout", async () => {
-  const r = await run("check", "--json");
-  assert.equal(r.code, 2);
-  const doc = JSON.parse(r.out) as { schema: number; ok: boolean; error: { code: string; message: string } };
-  assert.equal(doc.schema, 1);
-  assert.equal(doc.ok, false);
-  assert.equal(doc.error.code, "E-NOT-IMPLEMENTED");
-  assert.equal(r.out.trim().split("\n").length, 1);
-  assert.match(r.err, /E-NOT-IMPLEMENTED/);
 });
 
 test("all documented sync flags parse", () => {
@@ -170,7 +169,7 @@ test("option value validation", async () => {
   ]) {
     assert.equal((await run(...argv)).code, 2, argv.join(" "));
   }
-  assert.equal((await run("check")).err.startsWith("E-NOT-IMPLEMENTED"), true);
+  assert.equal((await run("check")).err.startsWith("E-USAGE"), false);
 });
 
 test("init and import accept their positionals and flags", () => {
@@ -189,9 +188,17 @@ test("built binary entry works as a subprocess (tsx)", () => {
   const bad = spawnSync(process.execPath, ["--import", "tsx", entry, "sync", "--nope"], { encoding: "utf8" });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /E-USAGE/);
-  const stub = spawnSync(process.execPath, ["--import", "tsx", entry, "check", "--json"], { encoding: "utf8" });
-  assert.equal(stub.status, 2);
-  assert.equal(JSON.parse(stub.stdout).error.code, "E-NOT-IMPLEMENTED");
+  const dir = mkdtempSync(join(tmpdir(), "rulecast-cli-"));
+  try {
+    const chk = spawnSync(process.execPath, ["--import", "tsx", entry, "check", "--json", "--cwd", dir], { encoding: "utf8" });
+    assert.equal(chk.status, 2);
+    const doc = JSON.parse(chk.stdout) as { schema: number; ok: boolean; error: { code: string } };
+    assert.equal(doc.schema, 1);
+    assert.equal(doc.ok, false);
+    assert.match(doc.error.code, /^E-/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("usage errors also emit a JSON document with --json", async () => {

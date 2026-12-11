@@ -3,6 +3,27 @@
 All notable changes are listed here. The format follows Keep a Changelog; versions follow semver. Sections of
 `docs/design.md` marked [frozen] (on-disk and CLI formats) only change deliberately and are called out here.
 
+## Unreleased (0.3.0, S5)
+
+### Added
+
+- `rulecast check [targets...]`: runs the same planning as `sync`, writes nothing, and reports drift per repo as
+  `missing`, `modified`, `stale`, `orphaned`, `collision` or `diverged` (design 11.2). Block entries compare by region
+  hash; seeds (`unlessExists`), shadowed and damaged-block files are not drift. Exit 0 clean, 1 drift, 2 error (2 wins).
+- `check --json` with a stable, [frozen] shape: `schema`, `ok`, `source`, `repos[]` (with `issues[]` and `files[]`),
+  `summary`, `diagnostics`.
+- `check --strict` (warnings and collisions exit 1) and `--require-pinned` (a floating source is `E-SOURCE-FLOATING`).
+- GitHub Action (`action.yml`, composite): runs `rulecast check --json`, fails on exit 1 or 2, writes a job summary.
+  See `docs/ci.md`.
+
+### Changed
+
+- `repos[].path` in `--json` of `sync` and `check` is relative to the cwd (forward slashes) when that is shorter,
+  otherwise absolute; both commands use the same rule.
+- An internal error under `--json` still prints a JSON error document (`E-INTERNAL`) and exits 2.
+- Workspace discovery skips the source folder itself (`I-SKIP-SOURCE`).
+- Credentials in git URLs are redacted from error messages and diagnostics.
+
 ## Unreleased (0.2.0, S4)
 
 ### Added

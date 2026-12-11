@@ -63,6 +63,11 @@ export async function discoverWorkspace(ws: WorkspaceSpec): Promise<string[]> {
   return out;
 }
 
+function isSourceOrInside(identity: string, sourceRoot: string): boolean {
+  const src = pathKey(sourceRoot);
+  return identity === src || identity.startsWith(`${src}/`);
+}
+
 export async function collectTargets(req: TargetRequest): Promise<{ items: TargetItem[]; notes: TargetNote[] }> {
   const notes: TargetNote[] = [];
   const items: TargetItem[] = [];
@@ -87,7 +92,7 @@ export async function collectTargets(req: TargetRequest): Promise<{ items: Targe
     const item: TargetItem = { path, identity, settings: byConfig.get(identity) ?? settings };
     if (!(await isDir(path))) {
       item.error = { code: "E-TARGET-MISSING", message: `target is not a directory: ${path}` };
-    } else if (req.sourceRoot && (identity === pathKey(req.sourceRoot) || identity.startsWith(`${pathKey(req.sourceRoot)}/`))) {
+    } else if (req.sourceRoot && isSourceOrInside(identity, req.sourceRoot)) {
       item.error = { code: "E-TARGET-IS-SOURCE", message: `target ${path} is the source folder or inside it` };
     }
     seen.set(identity, item);
@@ -104,7 +109,14 @@ export async function collectTargets(req: TargetRequest): Promise<{ items: Targe
   if (req.workspace) {
     const dirs = await discoverWorkspace(req.workspace);
     if (dirs.length === 0) notes.push({ code: "W-NO-MATCH", severity: "warning", message: `workspace \`${req.workspace.root}\` contains no repositories` });
-    for (const d of dirs) await add(d, {});
+    for (const d of dirs) {
+      // A workspace often holds the source repo itself; discovery skips it instead of failing the run.
+      if (req.sourceRoot && isSourceOrInside(await identityOf(d), req.sourceRoot)) {
+        notes.push({ code: "I-SKIP-SOURCE", severity: "info", message: `\`${d}\` is the source folder or inside it; not a target` });
+        continue;
+      }
+      await add(d, {});
+    }
   }
   return { items, notes };
 }

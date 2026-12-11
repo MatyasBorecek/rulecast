@@ -19,7 +19,17 @@ export class SpecError extends Error {
 
 /** Redacts userinfo and query strings from a source spec before it is stored or printed (design §7.2). */
 export function redactSpec(spec: string): string {
-  return spec.replace(/\/\/[^/@\s]*@/, "//").replace(/\?[^#]*/, "");
+  return spec.replace(/\/\/[^/\s]*@/, "//").replace(/\?[^#]*/, "");
+}
+
+/**
+ * Redacts credentials from free text such as git or npm error output: userinfo in every `scheme://user:pass@host`
+ * and the query string of every URL are removed, so tokens never reach the terminal or a `--json` report.
+ */
+export function redactText(text: string): string {
+  return text
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"`]*@/gi, "$1")
+    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s?#'"`]*)\?[^\s#'"`]*/gi, "$1");
 }
 
 const NPM_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/;

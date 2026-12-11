@@ -826,7 +826,8 @@ a manifest every planned file is classified `missing` (absent) or `diverged`/ide
 **Where `check` is meaningful:** in stealth mode the manifest and exclude live only in `.git/`, so `check` is for
 developer machines and workspaces that have run `sync`. A fresh-clone CI job can verify only commit mode (manifest and
 files committed), which is the mode to pick when CI parity matters. Exit 0 clean, 1 any drift, 2 error (2 wins). The
-mapping from plan entries to drift kinds is an S2 deliverable with unit tests. `--json` schema:
+mapping from plan entries to drift kinds is an S2 deliverable with unit tests. `--json` schema **[frozen]** (S5; new
+fields may be added, existing ones keep their name, type and meaning):
 
 ```jsonc
 {
@@ -834,11 +835,16 @@ mapping from plan entries to drift kinds is an S2 deliverable with unit tests. `
   "source": { "spec": "...", "resolved": "..." },
   "repos": [
     { "path": "../acme-shop", "status": "drift",          // "clean" | "drift" | "error"
-      "manifest": "present",                               // "present" | "absent"
-      "issues": [ { "kind": "stale", "path": ".claude/rules/rulecast/x.md", "adapter": "claude" } ],
+      "reason": "disabled",                                // optional: why a repo was not checked
+      "manifest": "present",                               // "present" | "absent"; omitted for errors and disabled repos
+      "issues": [ { "kind": "orphaned", "path": ".claude/rules/rulecast/x.md", "adapter": "claude",
+                    "locallyModified": true } ],           // locallyModified: only on orphaned
+      "files": [ { "path": ".claude/rules/rulecast/x.md", "adapter": "claude",
+                   "status": "drift", "kind": "orphaned" } ], // status "ok" | "drift" | "skipped"; kind when not ok
       "diagnostics": [ { "code": "...", "severity": "warning", "message": "..." } ],
-      "error": null } ],
-  "summary": { "repos": 1, "clean": 0, "drift": 1, "error": 0 }
+      "error": null } ],                                   // or { "code": "E-...", "message": "..." }
+  "summary": { "repos": 1, "clean": 0, "drift": 1, "error": 0 },
+  "diagnostics": [ ]                                       // run-level (config, source, workspace discovery)
 }
 ```
 
@@ -1175,3 +1181,31 @@ on Windows, macOS and Linux.
     `*-IMPORT-*` codes in §11.4.
   - Import notes: unquoted `globs:` / `applyTo:` scalars (invalid YAML as editors write them) are quoted before parsing; a seed that rulecast generated and nobody edited (manifest hash equals disk hash) is not imported back. Known import gaps: identical bodies with different scoped globs merge into one rule (`W-IMPORT-CONFLICT`); `excludeAgent` is dropped, which widens that rule; an empty `.mdc` becomes an empty manual rule. Known gaps: `sync` still defaults to claude and cursor when no adapters are configured (S4 owns config); the import
     namespace is the default `rulecast`; nested AGENTS.md and Copilot `excludeAgent` are not modelled.
+
+- **S5:** `rulecast check`, `--json` frozen (§11.2), GitHub Action (`action.yml`, `docs/ci.md`). Deviations and additions:
+  - `check` reuses the `sync` planning with an inspection pass and writes nothing (no lock, no manifest, no exclude).
+    Repos are checked with concurrency 4; a failing repo is an `error` entry and does not stop the others.
+  - **`--json` additions (§11.2, additive to the S0 sketch):** `repos[].reason`, `repos[].files[]` (per-file status),
+    `issues[].locallyModified`, top-level `diagnostics`. A `collision` file has `status: "skipped"` with
+    `kind: "collision"` (not drift, per the table); it is still listed in `issues`. An unchanged seed is `ok`, an
+    edited seed `skipped`; `skip-block` / `skip-shadow` entries are `skipped`, never drift. A whole-run failure (bad
+    config, unresolvable source, internal error) prints a JSON error document with `ok: false` and exit 2.
+  - `skip-modified` maps to `modified` when the manifest records the path, else `collision` (manifest present) or
+    `diverged` (no manifest). Without a manifest, a planned file identical on disk is `ok`. `I-CHECK-NO-MANIFEST`
+    (info) says that orphaned files cannot be detected.
+  - `--strict` exits 1 on any warning or collision. `--require-pinned`: pinned = path source, full 40-hex sha, a
+    tag, or an exact npm version; anything else is `E-SOURCE-FLOATING` (exit 2).
+  - **S4 limits closed:** `--json` `repos[].path` (sync and check) is relative to the cwd with forward slashes when
+    that is shorter and on the same drive, `.` for the cwd, else absolute. Workspace discovery skips the source root
+    (`I-SKIP-SOURCE`). git error text has credentials redacted (same rule as specs in the manifest). An internal
+    error under `--json` still emits one JSON document (`E-INTERNAL`).
+  - **Action:** composite, at the repo root. It runs `npx --no-install rulecast` when the consuming repo has rulecast
+    installed, else builds the CLI from the action's own checkout (so the action ref pins the CLI version; nothing is
+    fetched from npm). Inputs are passed through the environment, not interpolated into the script.
+  - Known limits left open: a subdirectory target is still `E-TARGET-NOT-ROOT`; the npm cache key does not include
+    the registry URL; in stealth mode `check` in a fresh CI clone can only report `missing` / `diverged`.
+    From the S5 review, left for later: a non-git target (`W-NOT-A-REPO`) and an empty target list (`W-NO-TARGETS`)
+    exit 0 unless `--strict`; a removed block (`W-BLOCK-REMOVED`) is not drift; without a manifest, files missing
+    inside an existing unmanaged skill dir show as `missing` although `sync` skips them as collisions; a case-only
+    rename on Windows / macOS can turn `modified` into `collision`; the action splits `targets` on whitespace (no
+    paths with spaces). Fixed: userinfo containing an unencoded `@` is now redacted in full (specs and error text).

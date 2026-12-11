@@ -438,7 +438,7 @@ test("W14 --concurrency gives the same result and keeps output in target order",
     const doc = JSON.parse(r.out);
     assert.deepEqual(
       doc.repos.map((x: { path: string }) => x.path),
-      Object.values(repos),
+      Object.keys(repos), // relative to the cwd (the workspace root), forward slashes
     );
     const bad = await run(["sync", "--source", src.dir, "--concurrency", "9"], ws.dir);
     assert.equal(bad.code, 2);

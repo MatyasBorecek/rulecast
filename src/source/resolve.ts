@@ -5,7 +5,7 @@ import { access, mkdir, readFile, realpath, rename, rm, writeFile } from "node:f
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { SourceSpec } from "./spec.js";
-import { redactSpec } from "./spec.js";
+import { redactSpec, redactText } from "./spec.js";
 
 export class ResolveError extends Error {
   readonly code: string;
@@ -26,6 +26,11 @@ export interface ResolvedSource {
   resolved: string | null;
   /** Redacted spec as recorded in manifests. */
   spec: string;
+  /**
+   * True when the spec names an immutable revision (design §11.2 `--require-pinned`): a local path, a full git sha,
+   * a git ref that resolved to a tag, or an exact npm version. Branches, `HEAD`, ranges and dist-tags are floating.
+   */
+  pinned: boolean;
 }
 
 export interface ResolveOptions {
@@ -59,7 +64,7 @@ function run(file: string, args: string[], opts: { cwd?: string; env: NodeJS.Pro
       { ...(opts.cwd ? { cwd: opts.cwd } : {}), env: opts.env, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: opts.timeoutMs },
       (err, stdout, stderr) => {
         if (err) {
-          const detail = (stderr || stdout || err.message).toString().trim().split(/\r?\n/).slice(-3).join(" ");
+          const detail = redactText((stderr || stdout || err.message).toString().trim().split(/\r?\n/).slice(-3).join(" "));
           rej(Object.assign(new Error(detail), { code: (err as NodeJS.ErrnoException).code }));
           return;
         }
@@ -112,9 +117,9 @@ async function withSubpath(entry: string, base: string, subpath: string | undefi
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
-async function gitSha(spec: Extract<SourceSpec, { kind: "git" }>, env: NodeJS.ProcessEnv): Promise<string> {
+async function gitSha(spec: Extract<SourceSpec, { kind: "git" }>, env: NodeJS.ProcessEnv): Promise<{ sha: string; tag: boolean }> {
   const ref = spec.ref ?? "HEAD";
-  if (FULL_SHA.test(ref)) return ref.toLowerCase();
+  if (FULL_SHA.test(ref)) return { sha: ref.toLowerCase(), tag: false };
   let out: string;
   try {
     out = await run("git", ["ls-remote", "--", spec.url, ref, `${ref}^{}`], { env, timeoutMs: 120_000 });
@@ -129,21 +134,27 @@ async function gitSha(spec: Extract<SourceSpec, { kind: "git" }>, env: NodeJS.Pr
   const prefer = ref === "HEAD" ? ["HEAD"] : [`refs/tags/${ref}^{}`, `refs/tags/${ref}`, `refs/heads/${ref}`, ref];
   for (const name of prefer) {
     const hit = lines.find((l) => l.name === name);
-    if (hit && FULL_SHA.test(hit.sha)) return hit.sha.toLowerCase();
+    if (hit && FULL_SHA.test(hit.sha)) return { sha: hit.sha.toLowerCase(), tag: name.startsWith("refs/tags/") };
   }
   throw new ResolveError("E-SOURCE-FETCH", `ref \`${ref}\` not found in \`${redactSpec(spec.url)}\``, "use a branch, a tag or a full commit sha");
 }
 
 async function resolveGit(spec: Extract<SourceSpec, { kind: "git" }>, o: ResolveOptions, cache: string, env: NodeJS.ProcessEnv): Promise<ResolvedSource> {
   const indexFile = join(cache, "index", `git-${sha256("git", spec.url, spec.ref ?? "HEAD")}.txt`);
+  const kindFile = indexFile.replace(/\.txt$/, ".kind");
   let sha: string;
+  const refIsSha = FULL_SHA.test(spec.ref ?? "");
+  let tag = false;
   if (o.offline) {
-    const known = FULL_SHA.test(spec.ref ?? "") ? (spec.ref as string).toLowerCase() : await readIndex(indexFile);
+    // A side file records whether the ref resolved to a tag (S5); the sha index keeps its S4 format.
+    const known = refIsSha ? (spec.ref as string).toLowerCase() : await readIndex(indexFile);
     if (!known) throw new ResolveError("E-SOURCE-OFFLINE", `\`${spec.spec}\` is not in the cache and --offline was given`, "run once without --offline");
     sha = known;
+    tag = !refIsSha && (await readIndex(kindFile)) === "tag";
   } else {
-    sha = await gitSha(spec, env);
+    ({ sha, tag } = await gitSha(spec, env));
     await writeIndex(indexFile, sha);
+    await writeIndex(kindFile, tag ? "tag" : "ref");
   }
   const entry = join(cache, "git", sha256("git", spec.url, sha));
   if (!(await exists(entry))) {
@@ -167,7 +178,7 @@ async function resolveGit(spec: Extract<SourceSpec, { kind: "git" }>, o: Resolve
       throw new ResolveError("E-SOURCE-FETCH", `cannot fetch \`${spec.spec}\`: ${(err as Error).message}`);
     }
   }
-  return { root: await withSubpath(entry, entry, spec.subpath), kind: "git", resolved: sha, spec: spec.spec };
+  return { root: await withSubpath(entry, entry, spec.subpath), kind: "git", resolved: sha, spec: spec.spec, pinned: refIsSha || tag };
 }
 
 async function npmCommand(env: Record<string, string | undefined>): Promise<{ file: string; prefix: string[] }> {
@@ -194,7 +205,7 @@ async function resolveNpm(spec: Extract<SourceSpec, { kind: "npm" }>, o: Resolve
     if (!version || !entry || !(await exists(entry))) {
       throw new ResolveError("E-SOURCE-OFFLINE", `\`${spec.spec}\` is not in the cache and --offline was given`, "run once without --offline");
     }
-    return { root: await withSubpath(entry, join(entry, "package"), spec.subpath), kind: "npm", resolved: version, spec: spec.spec };
+    return { root: await withSubpath(entry, join(entry, "package"), spec.subpath), kind: "npm", resolved: version, spec: spec.spec, pinned: exact };
   }
 
   const tmpPack = join(cache, "tmp", `npm-${randomBytes(6).toString("hex")}`);
@@ -239,7 +250,7 @@ async function resolveNpm(spec: Extract<SourceSpec, { kind: "npm" }>, o: Resolve
         throw new ResolveError("E-SOURCE-FETCH", `cannot unpack \`${spec.spec}\`: ${(err as Error).message}`);
       }
     }
-    return { root: await withSubpath(entry, join(entry, "package"), spec.subpath), kind: "npm", resolved: version, spec: spec.spec };
+    return { root: await withSubpath(entry, join(entry, "package"), spec.subpath), kind: "npm", resolved: version, spec: spec.spec, pinned: exact };
   } finally {
     await rm(tmpPack, { recursive: true, force: true });
   }
@@ -247,7 +258,7 @@ async function resolveNpm(spec: Extract<SourceSpec, { kind: "npm" }>, o: Resolve
 
 /** Resolves a parsed spec to a local folder, fetching into the cache when needed. A local path is returned as is. */
 export async function resolveSource(spec: SourceSpec, o: ResolveOptions): Promise<ResolvedSource> {
-  if (spec.kind === "path") return { root: spec.path, kind: "path", resolved: null, spec: spec.spec };
+  if (spec.kind === "path") return { root: spec.path, kind: "path", resolved: null, spec: spec.spec, pinned: true };
   const cache = o.cacheDir ?? cacheRoot(o.env);
   const env: NodeJS.ProcessEnv = { ...sanitizeGitEnv({ ...process.env, ...o.env }), GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false" };
   if (spec.kind === "git") return resolveGit(spec, o, cache, env);

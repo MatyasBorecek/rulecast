@@ -66,6 +66,19 @@ export interface RepoResult {
   counts: RepoCounts;
   diagnostics: Diagnostic[];
   error: { code: string; message: string } | null;
+  /** Dry runs only: what `check` needs to classify the plan (design §11.2). */
+  inspection?: Inspection;
+}
+
+/** The read-only state behind a dry-run plan, used by `check` to tell drift kinds apart. */
+export interface Inspection {
+  /** Whether a manifest was found (`absent`: never synced, or the state was lost). */
+  manifest: "present" | "absent";
+  /** The manifest entries on record before this run (write-ahead markers resolved). */
+  recorded: Record<string, ManifestEntry>;
+  /** Every file the adapters planned, by path. */
+  planned: Map<string, PlannedFile>;
+  root: string;
 }
 
 const emptyCounts = (): RepoCounts => ({ created: 0, updated: 0, unchanged: 0, pruned: 0, skipped: 0 });
@@ -331,7 +344,13 @@ async function runLocked(
       const mine = mode === "stealth" ? excludePaths(plan.files, seedExclude) : [];
       rewriteExclude((await readOptional(join(repo.commonDir as string, "info", "exclude"))) ?? "", mine);
     }
-    return { ...base, status: "ok", error: null };
+    const inspection: Inspection = {
+      manifest: prev ? "present" : "absent",
+      recorded: plan.resolved,
+      planned: new Map(planned.map((f) => [f.path, f])),
+      root: repo.root,
+    };
+    return { ...base, status: "ok", error: null, inspection };
   }
 
   // ---- apply -------------------------------------------------------------------------------------------------
