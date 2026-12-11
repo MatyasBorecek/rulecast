@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: MatyasBorecek/rulecast@v0.3.0
+      - uses: MatyasBorecek/rulecast@v1
         with:
           source: "github:acme/ai-rules#v3.1.0"
           args: "--require-pinned"
@@ -69,7 +69,7 @@ without a commit. Pinned means: a path source, a full commit sha, a tag, or an e
 ## Without the action
 
 ```sh
-npx rulecast@0.3.0 check --json > rulecast-check.json
+npx rulecast@1 check --json > rulecast-check.json
 ```
 
 The JSON shape is fixed (`schema: 1`) and documented in [design.md §11.2](design.md#112-rulecast-check-targets).

@@ -2,76 +2,181 @@
 
 > One source of truth for your AI-agent rules and skills, cast into **many repos** at once, without leaving a trace in git.
 
-**Status:** pre-1.0: `init`, multi-repo `sync`, `check` and `import` work for **Claude Code**, **Cursor**, **AGENTS.md** and **Copilot** (the Cursor layout is not yet verified against official docs, see [docs/design.md](docs/design.md#61-what-each-tool-reads-today-verification-status)). Writing your own adapter: [docs/adapters.md](docs/adapters.md).
+rulecast is a small Node.js CLI. You keep your rules, skills and agents in one folder (or a git repo, or an npm
+package). `rulecast sync` writes them into the layouts that Claude Code, Cursor, AGENTS.md readers and GitHub Copilot
+expect, in as many repositories as you point it at, and `rulecast check` tells you when any of them drifted. By default
+it is invisible to git: generated files are hidden through `.git/info/exclude`, and a hash ledger lets it prune only
+what it wrote itself.
 
-## The problem
+> **Status: release candidate for 1.0.** The first npm release is pending; until it is out, build from source
+> (`npm ci && npm run build`, then `node dist/cli.js ...`). Where an AI tool's file layout is not verified against that
+> tool's official docs, this README says so ([supported tools](#supported-tools)).
 
-Your team uses more than one AI coding agent (Claude Code, Cursor, Copilot, anything that reads `AGENTS.md`), and each
-wants its rules somewhere different. Tools exist that turn one folder into every layout *inside one repo whose config
-you commit*. The harder situation is a team with dozens of repositories, some of which you do not own or may not add
-AI config to, where the rules must stay identical and current everywhere.
+<!-- Demo: generate docs/demo.gif with `vhs docs/demo.tape` (needs https://github.com/charmbracelet/vhs), then
+     replace this comment with ![rulecast demo](docs/demo.gif) -->
 
-## What rulecast does differently
+## Quickstart (30 seconds)
 
-1. **Cast into N repos.** `rulecast sync ../services/*` writes every target layout into every repo, prints one
-   summary table, and one failing repo does not stop the others.
-2. **Source as a versioned package.** The source is a local folder, a git ref, or `npm:@your-org/ai-rules@^3`. Repos
-   just pull it; the resolved commit or version is recorded.
-3. **Zero git footprint.** Generated files are hidden through `.git/info/exclude` and the bookkeeping lives in
-   `.git/rulecast/`. `git status` stays clean, there is nothing to commit into someone else's repo. (Opt in to commit
-   mode when you do want the files tracked.)
-4. **A conservative ownership contract.** Every path is *seed-once* (created only if missing, like `CLAUDE.md`, then
-   yours) or *managed* (inside a `rulecast/` namespace). A hash ledger records what rulecast wrote, so it prunes only
-   files it wrote that are still unmodified, and a locally edited managed file is skipped (with a warning) unless you
-   pass `--overwrite-modified`, which backs it up first.
-5. **Drift check.** `rulecast check` exits 0 / 1 / 2 and speaks `--json`, across all repos. In the default stealth mode
-   the state lives in `.git/`, so it suits developer machines and workspaces that ran `sync`; for a fresh-clone CI
-   gate use commit mode.
-6. **Import.** `rulecast import` turns an existing `.claude/`, `.cursor/` or `AGENTS.md` setup into a source folder.
-
-## Usage
-
-Working: `init`, `sync` for one repo or many (`rulecast.config.json`, `targets`, `workspace`, globs; sources from a folder, git or npm), `check` (drift report, exit 0 / 1 / 2, `--json`) and `import`. For a CI gate there is a GitHub Action: see [docs/ci.md](docs/ci.md).
+Requires Node.js 20 or later and git.
 
 ```sh
-npx rulecast init                        # scaffold a source folder and a config pointing at it
-npx rulecast sync                        # cast into this repo
-npx rulecast sync ../services/*          # ...or into many repos
-npx rulecast sync --dry-run              # show the plan, write nothing
-npx rulecast check --json                # exit 1 if any repo drifted from the source
-npx rulecast import ../old-repo --to ./team-rules
+mkdir ai-rules && cd ai-rules
+npx rulecast init                  # scaffold an example source and rulecast.config.json
+npx rulecast sync ../my-app        # cast it into a repo (add --dry-run to preview)
+npx rulecast check ../my-app       # exit 0: in parity, 1: drift, 2: error
 ```
+
+`git status` in `my-app` stays clean: nothing was added to a tracked file, and the generated files are hidden through
+`.git/info/exclude`. Edit a file under `ai-rules/rulecast-source/`, run `sync` again, and every target follows.
+To see all of it working on two throwaway repos, use [examples/](examples/).
+
+## How it works
+
+**Source.** A folder with `rules/`, `skills/`, `agents/` and `docs/` (all optional). Rules are Markdown with a small
+frontmatter (`description`, `globs`, `alwaysApply`, `targets`). Skills and agents are copied byte for byte. A source
+can also be `github:org/repo#v3.1.0`, `git+https://...#ref` or `npm:@acme/ai-rules@3.1.0`.
+
+**Adapters.** One adapter per tool turns the source into that tool's layout. What a tool cannot express is skipped
+with a warning (`W-SKILL-UNSUPPORTED`, ...), never silently dropped.
+
+**Stealth by default.** In the default mode rulecast changes no tracked file. It adds one marked block to
+`.git/info/exclude` and keeps its state in `.git/rulecast/`. Consequences worth knowing: the state is per machine (a
+fresh clone has no manifest), and tools that read only the pushed repository (Copilot cloud agent and code review)
+never see stealth files. Use `--mode commit` (or `"mode": "commit"` in the config) when you want the files tracked.
+
+**Ownership.** Every path rulecast touches has one of three classes:
+
+| Class | Example | Rule |
+|---|---|---|
+| seed | `CLAUDE.md`, `AGENTS.md` | created only when missing, then yours forever |
+| managed | `.claude/rules/<namespace>/...` | rulecast owns the folder; hash-verified |
+| block | a region inside `AGENTS.md` (opt-in) | only the text between the markers is touched |
+
+A ledger (`manifest.json`) records the hash of every file rulecast wrote. `sync` prunes a file only if the ledger lists
+it **and** it is unmodified. A managed file you edited by hand is skipped with a warning; `--overwrite-modified`
+replaces it after taking a backup, and `check` reports it as `modified`. The ledger is a record, not a proof: a lost
+manifest, `--force`, `--rebuild-manifest` and `--overwrite-modified` are the opt-in operations that can go beyond it.
+Full rules: [docs/design.md §5](docs/design.md#5-ownership-model-frozen).
+
+## Supported tools
+
+Status comes from [docs/design.md §6.1](docs/design.md#61-what-each-tool-reads-today-verification-status).
+
+| Tool | Rules | Skills | Agents | Layout status |
+|---|---|---|---|---|
+| Claude Code | `.claude/rules/<ns>/**` (globs become `paths`), seed `CLAUDE.md` | `.claude/skills/<name>/` | `.claude/agents/<ns>/` | **Verified** against Claude Code docs |
+| AGENTS.md | seed `AGENTS.md`, or an opt-in managed block (commit mode) | not supported | not supported | **Verified** (agents.md) |
+| GitHub Copilot | `.github/instructions/<ns>/*.instructions.md` with `applyTo`, seed `copilot-instructions.md` | skipped: path **unverified** | `.github/agents/`, opt-in (`agents: true`) | Instructions and agents **verified** (GitHub docs); skills unverified |
+| Cursor | `.cursor/rules/<ns>--<id>.mdc` (flat) | skipped | `.cursor/agents/<ns>/`, flagged unverified | **Unverified** against official docs (secondary sources only); the flat layout is chosen because it is safe either way |
+
+Not verified for any tool: that it loads files hidden by `.git/info/exclude` (local editors and CLIs read the working
+tree, so it very likely works; Cursor's indexer may honour ignore rules). If something does not show up, try
+`--mode commit`.
+
+## Many repos: the workspace config
+
+A `rulecast.config.json` can live outside every repo, for example in the folder that holds your checkouts:
 
 ```json
 {
-  "source": "npm:@acme/ai-rules@^3.1.0",
-  "adapters": ["claude", "cursor"],
-  "targets": ["../acme-shop", "../services/*"]
+  "schema": 1,
+  "source": "github:acme/ai-rules#v3.1.0",
+  "adapters": ["claude", "cursor", "agentsmd", "copilot"],
+  "targets": ["./repos/*"]
 }
 ```
 
-Targets at launch: Claude Code, Cursor, AGENTS.md, GitHub Copilot. Skills and agents go where the tool supports them;
-elsewhere they are skipped with a warning, never silently dropped.
+```sh
+cd workspace
+npx rulecast sync          # every repo under repos/, one summary table
+```
 
-## Why not rulesync or ruler?
+```text
+repo             created  updated  unchanged  pruned  skipped  warnings  status
+repos/notes-web       12        0          0       0        0         0  ok
+repos/todo-api        12        0          0       0        0         0  ok
+```
 
-Use them when they fit; they are good tools and much broader than this one.
+A failing repo is reported and the others still run (exit 2 at the end). Per-repo overrides (`adapters`, `mode`,
+`exclude`, `disabled`) go in the `targets` entries or in `<git-dir>/rulecast/local.json`; the full schema is
+[schema/config.schema.json](schema/config.schema.json), the precedence rules are in
+[docs/design.md §9–10](docs/design.md#9-configuration-and-source-resolution). The ready-to-run version of this is
+[examples/workspace](examples/workspace).
 
-- **[rulesync](https://github.com/dyoshikawa/rulesync)** supports far more tools (and MCP, hooks, permissions), has
-  import, a `--check` mode, remote sources and an option to use `.git/info/exclude`. If you work in one repo, want
-  many tools, and commit the config, choose it.
-- **[ruler](https://github.com/intellectronica/ruler)** is the simplest path from one `AGENTS.md`-style source to many
-  agents in one repo, with backups and revert.
+## CI
 
-Choose rulecast when the unit of work is *many repos*, you cannot or do not want to commit AI config into them, and you
-want a verifiable record of exactly which files rulecast wrote, plus a drift check. rulecast deliberately supports
-four targets and no MCP/hooks so those four are done well. Comparison details (with caveats) are in
-[docs/design.md](docs/design.md#1-positioning).
+`rulecast check --json` gives a stable report and an exit code (0 clean, 1 drift, 2 error); a composite GitHub Action
+wraps it. For a fresh-clone gate use commit mode, since stealth state lives only on the machine that ran `sync`.
+Details, the drift kinds and a workflow: [docs/ci.md](docs/ci.md).
 
-## Roadmap
+## Commands
 
-See [CLAUDE.md](CLAUDE.md) for milestones. 0.1: single repo, Claude Code + Cursor. 0.2: multi-repo and remote sources.
-0.3: `check`. 0.4: AGENTS.md, Copilot, `import`. 1.0: docs, example repo, release.
+| Command | What it does |
+|---|---|
+| `rulecast init [dir]` | scaffold an example source and a consumer config (never overwrites) |
+| `rulecast sync [targets...]` | cast the source into the target repos (`--dry-run`, `--mode`, `--adapters`, `--no-prune`, ...) |
+| `rulecast check [targets...]` | report drift, write nothing (`--strict`, `--require-pinned`, `--json`) |
+| `rulecast import [repo] --to <dir>` | turn an existing `.claude/`, `.cursor/rules`, `.github/instructions` or `AGENTS.md` setup into a source folder |
+
+`rulecast <command> --help` lists every flag. Writing a new adapter: [docs/adapters.md](docs/adapters.md).
+
+## How it compares
+
+Read on 2026-12-11 from each project's public README and docs (versions below); sources, caveats and "not found"
+cells are spelled out in [docs/comparison.md](docs/comparison.md). "Not found" means not found in the pages read, not
+"does not exist".
+
+| | [rulesync](https://github.com/dyoshikawa/rulesync) 46.0.0 | [ruler](https://github.com/intellectronica/ruler) 0.3.46 | rulecast 0.3.0 |
+|---|---|---|---|
+| Tools supported | ~80 table entries (rules, MCP, commands, subagents, skills, hooks, permissions per tool) | 32 agents plus an `AGENTS.md` pseudo-target | **4** (Claude Code, Cursor, AGENTS.md, Copilot) |
+| MCP, hooks, permissions | yes | MCP yes | **no** (out of scope) |
+| One command into many separate repos | not found (`outputRoots` is for directories inside one project) | not found | **yes** (list, globs or workspace folder; per-repo report; failure isolation) |
+| Source from git / npm | yes (`github`, `git`, `npm` experimental) with lockfiles | not found | yes (`github:`, `git+`, `npm:`), no lockfile: pin the ref and use `--require-pinned` |
+| Hide generated files from git | optional (`gitignoreDestination: "gitexclude"`) | optional (`--gitignore-local`) | default (`.git/info/exclude`, state in `.git/`); both others can also use `.git/info/exclude` |
+| Drift check | `generate --check` (exit 1) | no check command; CI pattern: apply, then `git status` | `check`: typed drift kinds, `--json`, exit 0/1/2, across repos |
+| Import existing files | yes (`import`, `convert`) | not found | yes (`import`) |
+| Pre-existing files | root files replaced unless `preserveUnmanagedRuleContent`; `--delete` sweeps orphans | `.bak` backups, `ruler revert` | per-file hash ledger: prune only what it wrote and is unmodified; backup before overwrite; **no revert command** |
+| GitHub Action | not found | not found (example workflows) | yes (composite, in this repo) |
+| Runtime dependencies | 15 | 4 | 1 (`yaml`) |
+| Node.js | >= 22.22 | ^20.19, ^22.12 or >= 23 | >= 20 |
+| Maturity | version 46.0.0 on npm | version 0.3.46; README banner says "Beta Research Preview" | new; first release pending |
+| License | MIT | MIT | MIT |
+
+Ties and gaps, plainly: for **one repo, many tools, config committed**, rulesync or ruler is the better choice, since
+they support far more tools and rulesync also does MCP, hooks and permissions. All three can write to
+`.git/info/exclude`; all three are MIT. Choose rulecast when the unit of work is **many repos** you may not be able to
+commit AI config into, when you want one versioned team package cast everywhere with zero git footprint, and a
+drift report across all of them.
+
+## FAQ
+
+**Does it touch my tracked files?** Not in stealth mode (the default). Seeds (`CLAUDE.md`, `AGENTS.md`) are created only if
+missing and are hidden through `.git/info/exclude` too, until you edit one: from then on it is yours, and after the next `sync` it shows up in
+`git status` like any file you wrote. In commit mode everything rulecast writes is tracked.
+
+**What if someone edits a generated file?** `check` reports `modified`; `sync` skips it with a warning. Move the edit
+into the source, then `sync --overwrite-modified` (it backs the file up first).
+
+**How do I stop a repo from being cast?** `{"disabled": true}` in `<git-dir>/rulecast/local.json`, or `disabled: true`
+on its `targets` entry. `rulecast sync` reports it as skipped.
+
+**Why is my skill or agent missing in Cursor or Copilot?** Those layouts are unverified, so rulecast skips skills there
+and gates agents. The warning names the code and how to silence it (`targets: { exclude: [...] }` in the skill's
+frontmatter).
+
+**Can CI check a stealth cast?** Not from a fresh clone, because the manifest lives in `.git/`. Use commit mode for the
+CI repo. See [docs/ci.md](docs/ci.md).
+
+**Does it send anything anywhere?** No telemetry and no service. The only network access is fetching a git or npm
+source you configured.
+
+**Windows?** First-class: the test suite and CI run on Windows, macOS and Linux.
+
+**Known gaps?** See [docs/roadmap.md](docs/roadmap.md).
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## License
 

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/rulecast/schema/config.schema.json",
+  "schema": 1,
+  "source": "../source",
+  "adapters": ["claude", "cursor", "agentsmd", "copilot"],
+  "targets": ["./repos/*"]
+}

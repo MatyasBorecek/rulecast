@@ -19,7 +19,7 @@ source resolution · 10 Multi-repo mode · 11 CLI surface · 12 Dependencies · 
 | Source folder | `.rulesync/` (`rules/`, `commands/`, `subagents/`, `skills/`, plus `mcp.jsonc`, `hooks.jsonc`, `permissions.jsonc`) | `.ruler/` (`AGENTS.md`, other `*.md` read recursively, `skills/`, `agents/`, `ruler.toml`) | A folder or package: `rules/`, `skills/`, `agents/`, `docs/`, optional `seed/` + `rulecast.source.json` |
 | Config | `rulesync.jsonc` (+ `rulesync.local.jsonc`) | `.ruler/ruler.toml` | `rulecast.config.json` (consumer side may live outside the repo) |
 | Rule metadata | Rich frontmatter: `root`, `localRoot`, `targets`, `description`, `globs`, per-tool blocks | Plain Markdown, no documented frontmatter; files concatenated with `<!-- Source: -->` comments | `description`, `globs`, `alwaysApply`, `targets` include/exclude, optional per-adapter passthrough |
-| Targets | Very many tools (70+ at 2026-12-11; rules / ignore / MCP / commands / subagents / skills per tool) | Dozens of agents (~33 at 2026-12-11), mostly via a concatenated `AGENTS.md`/`CLAUDE.md`; native skills and subagents for some | 4 deliberately: Claude Code, Cursor, AGENTS.md, Copilot |
+| Targets | Very many tools (~80 README table entries at 2026-12-11; rules / ignore / MCP / commands / subagents / skills per tool) | Dozens of agents (~33 at 2026-12-11), mostly via a concatenated `AGENTS.md`/`CLAUDE.md`; native skills and subagents for some | 4 deliberately: Claude Code, Cursor, AGENTS.md, Copilot |
 | MCP / hooks / permissions | Yes | MCP yes | Out of scope (non-goal until 1.0) |
 | Multi-repo | No documented first-class support. `outputRoots` writes into several directories (monorepo packages); `--input-roots` / `sources` let one repo consume shared content; global mode targets `~` | None documented. "Nested" mode finds several `.ruler/` dirs inside one repo (experimental); global config fallback | **First-class**: one command casts into N repos (list/globs/workspace dir), per-repo report, one failure does not stop the rest |
 | Source from elsewhere | `fetch`, declarative `sources` (github/git; npm marked experimental) + `install`, lockfile | Not documented | Path / git URL+ref / npm `pkg@range`, resolved commit/version recorded in the manifest |
@@ -28,11 +28,11 @@ source resolution · 10 Multi-repo mode · 11 CLI surface · 12 Dependencies · 
 | Drift check | `generate --check` (exit 1), `install --outdated`, `doctor` | None documented (CI pattern: apply + `git status`) | `check` with typed drift kinds, `--json`, exit 0/1/2, across many repos |
 | Import | `import --targets <tool>`, `convert --from --to` | Not documented | `import` into the source folder, dedupe |
 
-Caveats: rulesync's docs were only partly read (supported-tools, declarative-sources and global-mode pages were not);
+Caveats: rulesync's docs were only partly read (supported-tools and global-mode pages were not; declarative-sources was read in S7);
 ruler's README was read in part (the tail came back summarised); neither project's code was read, and none will be
 (clean-room). "None documented" / "Not documented" means *not found in the parts read on 2026-12-11*, not "does not
 exist"; counts and "experimental" labels go stale. rulesync's `rulesync.local.jsonc` plus `gitexclude` already covers
-part of the "do not commit the config" case. **Re-verifying this table is an explicit S7 acceptance item.**
+part of the "do not commit the config" case. **S7 re-verified this table on 2026-12-11 (rulesync 46.0.0, ruler 0.3.46); cell-level sources and wording are in [comparison.md](comparison.md).** No cell changed.
 
 ### 1.2 What this means
 
@@ -1209,3 +1209,10 @@ on Windows, macOS and Linux.
     inside an existing unmanaged skill dir show as `missing` although `sync` skips them as collisions; a case-only
     rename on Windows / macOS can turn `modified` into `collision`; the action splits `targets` on whitespace (no
     paths with spaces). Fixed: userinfo containing an unencoded `@` is now redacted in full (specs and error text).
+
+- **S7:** launch readiness; no change to the frozen formats or the CLI surface. §1.1 re-verified (see `docs/comparison.md`,
+  2026-12-11, rulesync 46.0.0, ruler 0.3.46). Added the README rewrite, `examples/` with a smoke test (`test/examples.test.ts`),
+  a README-vs-`--help` test, community files, `.github/workflows/release.yml` (tag or manual dispatch only, never on
+  pull requests), `docs/releasing.md` (owner checklist), `docs/roadmap.md` (open items from §15 and §16 as issue-ready
+  entries) and package metadata (`files` allowlist, `repository`, `bugs`, `homepage`, `publishConfig`). The version stays
+  0.3.0 in `package.json` until the owner cuts the release.

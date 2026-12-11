@@ -2,10 +2,29 @@
   "name": "rulecast",
   "version": "0.3.0",
   "description": "One source of truth for AI-agent rules and skills, cast into Claude Code, Cursor, AGENTS.md and Copilot across every repo.",
+  "homepage": "https://github.com/MatyasBorecek/rulecast#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MatyasBorecek/rulecast.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MatyasBorecek/rulecast/issues"
+  },
   "type": "module",
-  "bin": { "rulecast": "./dist/cli.js" },
-  "files": ["dist", "schema", "docs", "CHANGELOG.md"],
-  "engines": { "node": ">=20" },
+  "bin": {
+    "rulecast": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "schema",
+    "docs/*.md",
+    "CHANGELOG.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "clean": "node scripts/clean.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -21,6 +40,21 @@
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   },
-  "keywords": ["claude-code", "cursor", "agents-md", "copilot", "ai-rules", "cli"],
-  "license": "MIT"
+  "keywords": [
+    "ai-agents",
+    "rules",
+    "claude-code",
+    "cursor",
+    "copilot",
+    "agents-md",
+    "skills",
+    "sync",
+    "cli",
+    "developer-tools"
+  ],
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
 }
