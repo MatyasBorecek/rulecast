@@ -11,8 +11,9 @@ Set Padding 16
 Set TypingSpeed 40ms
 
 Hide
-Type "export PATH=$PWD/scripts/demo-bin:$PATH && D=$(mktemp -d) && cp -r examples $D/ && cd $D/examples/workspace && git init -q repos/todo-api && git init -q repos/notes-web && clear"
+Type "source scripts/demo-setup.sh && clear"
 Enter
+Sleep 2s
 Show
 
 Type "rulecast sync --dry-run"

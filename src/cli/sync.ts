@@ -35,9 +35,9 @@ function statusOf(r: RepoResult, skipReason?: string): string {
   return "skipped";
 }
 
-function printRepo(rep: RepoReport, dryRun: boolean, quiet: boolean, verbose: boolean, human: (t: string) => void): void {
+function printRepo(rep: RepoReport, cwd: string, dryRun: boolean, quiet: boolean, verbose: boolean, human: (t: string) => void): void {
   const r = rep.result;
-  human(`${r.path}${dryRun ? " (dry run)" : ""}: ${rep.statusText}\n`);
+  human(`${shown(r.path, cwd)}${dryRun ? " (dry run)" : ""}: ${rep.statusText}\n`);
   if (!quiet || r.status === "error") {
     for (const e of r.entries) {
       if (e.action === "unchanged" && !verbose) continue;
@@ -115,7 +115,7 @@ export async function runSync(parsed: Run, io: CliIo): Promise<number> {
   });
 
   // ---- output -------------------------------------------------------------------------------------------------
-  for (const rep of reports) printRepo(rep, dryRun, g.quiet, g.verbose, human);
+  for (const rep of reports) printRepo(rep, cwd, dryRun, g.quiet, g.verbose, human);
   const runDiagnostics: Diagnostic[] = [...runWarnings, ...model.diagnostics];
   for (const d of runDiagnostics) human(`${formatDiagnostic(d)}\n`);
   const results = reports.map((r) => r.result);

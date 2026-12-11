@@ -72,6 +72,8 @@ test("W1 one source cast into three repos; the one with owned files keeps them; 
     assert.match(r.out, /repo\s+created\s+updated\s+unchanged\s+pruned\s+skipped\s+warnings\s+status/);
     assert.match(r.out, /acme-shop/);
     assert.match(r.out, /legacy-billing/);
+    assert.match(r.out, /^acme-shop: ok$/m, "per-repo heading uses the same relative path as the table");
+    assert.ok(!r.out.includes(ws.dir), "no absolute repo paths in human output");
   } finally {
     await cleanAll(src, ws);
   }

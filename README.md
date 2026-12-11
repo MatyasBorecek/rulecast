@@ -12,8 +12,7 @@ what it wrote itself.
 > (`npm ci && npm run build`, then `node dist/cli.js ...`). Where an AI tool's file layout is not verified against that
 > tool's official docs, this README says so ([supported tools](#supported-tools)).
 
-<!-- Demo: generate docs/demo.gif with `vhs docs/demo.tape` (needs https://github.com/charmbracelet/vhs), then
-     replace this comment with ![rulecast demo](docs/demo.gif) -->
+![rulecast demo](docs/demo.gif)
 
 ## Quickstart (30 seconds)
 
