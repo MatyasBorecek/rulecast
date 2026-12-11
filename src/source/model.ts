@@ -1,7 +1,7 @@
 import type { Diagnostic } from "../diagnostics.js";
 
 /** Adapter ids rulecast ships. The `Adapter.id` type stays open (`string`) for later plug-ins. */
-export const KNOWN_ADAPTER_IDS = ["claude", "cursor", "agentsmd", "copilot"] as const;
+export const KNOWN_ADAPTER_IDS = ["claude", "cursor", "agentsmd", "copilot", "codex"] as const;
 export type KnownAdapterId = (typeof KNOWN_ADAPTER_IDS)[number];
 
 export const ON_UNSUPPORTED_VALUES = ["warn", "error", "silent"] as const;

@@ -15,6 +15,9 @@ milestones (S3 to S5) and are folded into this entry.
   seed, block), hash ledger manifest, `.git/info/exclude` block, safe pruning, write-ahead recovery, lock file.
 - Adapters: Claude Code, Cursor (layout unverified), AGENTS.md (seed-once or managed block), GitHub Copilot
   (instructions and custom agents; skills unverified).
+- Codex adapter (`codex`, opt-in): rules through `AGENTS.md` (shared with the AGENTS.md adapter), skills in
+  `.agents/skills/`, agents converted to `.codex/agents/<ns>--<name>.toml`. Codes `W-CODEX-SKILL-NO-NAME` and
+  `I-CODEX-AGENT-FIELDS-DROPPED`.
 - Workspace mode: `rulecast.config.json`, `targets` globs, `workspace` discovery, user defaults, per-repo
   `<git-dir>/rulecast/local.json`, per-target overrides and `extraSource` overlays, summary table.
 - Sources from a path, git (`git+<url>#ref`, `github:org/repo#ref`) or npm (`npm:pkg@range`) with a cache and `--offline`.
@@ -34,6 +37,7 @@ milestones (S3 to S5) and are folded into this entry.
   `diagnostics` array exist (additive; `schema` stays 1).
 - A generated `CLAUDE.md` stub is no longer created next to a hand-written `AGENTS.md`.
 - Credentials in git URLs are redacted from errors and diagnostics.
+- Claude adapter: the manifest `origin` of a skill file is now `skills/<folder>/<file>` (was `skills/<file>`).
 
 ### Known limitations
 

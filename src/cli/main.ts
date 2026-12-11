@@ -15,7 +15,7 @@ export interface CliIo {
   stderr: (text: string) => void;
   cwd: string;
   env: Record<string, string | undefined>;
-  /** Adapters available to `sync`. Default: the built-in registry (claude, cursor, agentsmd, copilot); tests inject fakes. */
+  /** Adapters available to `sync`. Default: the built-in registry (claude, cursor, agentsmd, copilot, codex); tests inject fakes. */
   registry?: AdapterRegistry;
 }
 

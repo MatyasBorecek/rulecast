@@ -306,7 +306,7 @@ Hard safety rules (engine, tested):
 | Claude Code skills: `.claude/skills/<name>/SKILL.md`, **flat** (only one level documented). The folder name is the default identity; a frontmatter `name`, when set, becomes the invoke name. Reserved names: `synced`, `anthropic-skills` | Confirmed (S3); no namespacing by folder |
 | Claude Code subagents: `.claude/agents/**/*.md` scanned **recursively**, identity = `name` frontmatter (`name` and `description` required), names must be unique (on a duplicate one wins) | Confirmed |
 | Claude Code `CLAUDE.md` at root or `.claude/CLAUDE.md`, `@path` imports (max 4 hops), `CLAUDE.local.md` is not auto-ignored | Confirmed |
-| Claude Code reads `AGENTS.md` | **Confirmed (S3, Claude Code docs)**: only as a fallback, when no `CLAUDE.md`, `CLAUDE.local.md` or `.claude/CLAUDE.md` exists. Because rulecast seeds a `CLAUDE.md`, the seed `@AGENTS.md`-imports it when the `agentsmd` adapter is enabled (imports work, max 4 hops) |
+| Claude Code reads `AGENTS.md` | **Confirmed (S3, Claude Code docs)**: only as a fallback, when no `CLAUDE.md`, `CLAUDE.local.md` or `.claude/CLAUDE.md` exists. Because rulecast seeds a `CLAUDE.md`, the seed `@AGENTS.md`-imports it when the `agentsmd` or `codex` adapter is enabled (imports work, max 4 hops) |
 | Tools read git-excluded files (stealth mode) | **Unverified per tool** (S3: the Claude Code docs do not say; the working tree is read directly, so it very likely works): local editors/CLIs normally read the working tree regardless of git ignore, but indexing features (Cursor) may honour ignore rules, and Copilot cloud agent / code review run on the *pushed* repo, which never contains stealth files. Checklist item in §15; diagnostic `I-STEALTH-INERT` is emitted for Copilot in stealth mode |
 | Copilot: `.github/copilot-instructions.md` (repo-wide); `.github/instructions/**/NAME.instructions.md` (subdirs allowed) with `applyTo` (comma separated globs) and optional `excludeAgent` (`code-review` or `cloud-agent`); both kinds apply together | **Confirmed in S6** (docs.github.com, read 2026-12-11, no cross-host redirect) |
 | Copilot also reads `AGENTS.md` (nearest wins), or a root `CLAUDE.md` / `GEMINI.md`, in the cloud agent, code review and CLI; VS Code Chat reads only `AGENTS.md`. Code review reads from the PR head branch, so stealth files never reach it | **Confirmed in S6** |
@@ -314,6 +314,9 @@ Hard safety rules (engine, tested):
 | Copilot agent skills `.github/skills/` | **Unverified** (not found in the official docs in S6): skipped with `W-SKILL-UNSUPPORTED` |
 | Copilot reads `.claude/` paths | **Not verified**; nothing relies on it |
 | AGENTS.md: plain Markdown, no frontmatter, repo root, nested files allowed, nearest wins | Confirmed (agents.md, re-read in S6) |
+| Codex reads `AGENTS.md` from the repo root down to the working directory, one file per directory (`AGENTS.override.md` wins in its directory), concatenated up to `project_doc_max_bytes` (32 KiB by default) | **Confirmed** (developers.openai.com/codex/guides/agents-md, read 2026-12-11) |
+| Codex skills: `.agents/skills/<folder>/SKILL.md`, scanned in every directory from the working directory up to the repo root; frontmatter `name` and `description` are required; optional `scripts/`, `references/`, `assets/`, `agents/openai.yaml`. Nested folders inside `.agents/skills/` are not documented | **Confirmed** (developers.openai.com/codex/skills, read 2026-12-11). Flat layout, like Claude skills |
+| Codex custom agents: one standalone TOML file per agent in `.codex/agents/` (project) or `~/.codex/agents/` (personal); required keys `name`, `description`, `developer_instructions`; optional `model`, `model_reasoning_effort` and others. `name` is the identity, not the file name. Subfolders are not stated | **Confirmed** (developers.openai.com/codex/subagents, read 2026-12-11). Flat `<ns>--<name>.toml` |
 | Cursor: `.cursor/rules/*.mdc` with `description`, `globs`, `alwaysApply`; four rule types as in §4; subfolders; `.cursor/agents/`; reads `AGENTS.md` | **Still unverified after S3**: the cursor.com docs again answered with a redirect to a foreign host and were not followed. Only secondary sources were seen: `.mdc` with `description`/`globs`/`alwaysApply`, four rule types, plain `.md` without frontmatter ignored, reports that a `RULE.md`-folder format does not work. Subfolders, `.cursor/agents/`, skills, `AGENTS.md` reading and `globs` as string vs list are **not confirmed**, so the adapter ships the safe flat layout and emits agents behind an *unverified* flag. The maintainer must check with an installed Cursor (§15) |
 
 Because several facts are unverified, each adapter exposes its layout as **data** (`namespace` strategy, capability
@@ -329,6 +332,7 @@ golden-file update.
 | **claude** | `.claude/rules/<ns>/<id>.md` | `.claude/skills/<name>/…` (flat, see below) | `.claude/agents/<ns>/<name>.md` | `.rulecast/docs/…` | `CLAUDE.md` |
 | **cursor** | **default (unverified layout): `.cursor/rules/<ns>--<flat id>.mdc`**, flat id = id with `/` replaced by `--` (`style/naming` → `rulecast--style--naming.mdc`); `E-PLAN-DUPLICATE` is checked *after* flattening. Folder layout `.cursor/rules/<ns>/<id>.mdc` becomes the default only once S3 verifies it | skip + warning (no confirmed skills concept) | `.cursor/agents/<ns>/<name>.md` *(capability flag, unverified)* | shared | none (Cursor reads AGENTS.md; no own seed) |
 | **agentsmd** | one `AGENTS.md` (§6.4) | skip + warning | skip + warning | shared | `AGENTS.md` |
+| **codex** | `AGENTS.md` (§6.4), planned by codex only when `agentsmd` is not enabled; otherwise the agentsmd adapter owns it | `.agents/skills/<name>/…` (flat, like Claude) | `.codex/agents/<ns>--<name>.toml` (converted to TOML, see below) | shared | `AGENTS.md` (when planned by codex) |
 | **copilot** | `.github/instructions/<ns>/<id>.instructions.md`; `alwaysApply` rules go to the same folder with `applyTo: "**"` | skip + warning (`.github/skills/` unverified) | `.github/agents/<ns>--<name>.agent.md` *(flag `agents: true`; flat because subfolders are not documented)* | shared | `.github/copilot-instructions.md` |
 
 Namespacing exceptions (tools whose loader is flat):
@@ -343,6 +347,14 @@ Namespacing exceptions (tools whose loader is flat):
   `.claude/agents/**` file in the repo has the same `name` (agent identity is `name`, not the path).
 - Any adapter whose subfolder support turns out to be false falls back to a **filename prefix** `<ns>--<id>`. The
   prefix form is also covered by the pruning rules because pruning is manifest-driven, not pattern-driven.
+- **Codex skills** are flat too and follow the Claude rules above (`adapters.codex.skillPrefix`). Codex identifies a
+  skill by its `name` frontmatter, so a `SKILL.md` without `name` gets `W-CODEX-SKILL-NO-NAME` (through
+  `onUnsupported`); it is still copied.
+- **Codex agents** are TOML, not Markdown: the adapter converts the Claude-format source. `name` and `description`
+  become TOML basic strings (DEL and lone surrogates escaped or replaced), the Markdown body becomes `developer_instructions` (a multi-line basic string with `\`,
+  `"""` and control characters escaped). Line 1 is a `# managed by rulecast` comment. Other frontmatter keys (`tools`,
+  `model`, …) have no safe Codex mapping (Claude model ids are not Codex ones) and are left out with the info
+  `I-CODEX-AGENT-FIELDS-DROPPED`.
 - `docs/` always lands in `.rulecast/docs/`, one shared copy regardless of how many adapters are on.
 
 Every managed path is excluded **per file** (never per directory), so a user-owned file placed inside a namespace
@@ -350,15 +362,21 @@ folder stays visible in `git status` and committable; the "owned files are visib
 
 ### 6.3 Capability mapping (what happens to a feature a target lacks)
 
-| Source feature | claude | cursor | agentsmd | copilot |
-|---|---|---|---|---|
-| rule `always` | rule file, no `paths` | `.mdc` `alwaysApply: true` | included in AGENTS.md | instructions file `applyTo: "**"` |
-| rule `scoped` | rule file, `paths: [globs]` | `.mdc` `globs:` | **degraded**: included in AGENTS.md under a heading "Applies to: <globs>" (AGENTS.md has no scoping) + info | instructions file `applyTo: "<globs joined by ,>"` |
-| rule `requestable` | **degraded**: no equivalent; emitted as always-loaded rule + warning `W-RULE-DEGRADED` (config `adapters.claude.requestable: "skip"` to drop; this raises context cost, so teams may prefer `skip`) | `.mdc` with `description` only | **degraded**: included, with its description as heading | **degraded**: `applyTo: "**"` + warning (config `skip`) |
-| rule `manual` | skip + warning (`W-RULE-UNSUPPORTED`) | `.mdc` with no fields | skip + warning | skip + warning |
-| skill | native | skip + warning `W-SKILL-UNSUPPORTED` | skip + warning | skip + warning |
-| agent | native | native *(flag)* | skip + warning `W-AGENT-UNSUPPORTED` | skip + `W-AGENT-UNSUPPORTED` unless `agents: true` (verbatim copy + `I-COPILOT-AGENTS-UNVERIFIED`) |
-| docs | `.rulecast/docs/` | same | same | same |
+| Source feature | claude | cursor | agentsmd | copilot | codex |
+|---|---|---|---|---|---|
+| rule `always` | rule file, no `paths` | `.mdc` `alwaysApply: true` | included in AGENTS.md | instructions file `applyTo: "**"` | as agentsmd |
+| rule `scoped` | rule file, `paths: [globs]` | `.mdc` `globs:` | **degraded**: included in AGENTS.md under a heading "Applies to: <globs>" (AGENTS.md has no scoping) + info | instructions file `applyTo: "<globs joined by ,>"` | as agentsmd |
+| rule `requestable` | **degraded**: no equivalent; emitted as always-loaded rule + warning `W-RULE-DEGRADED` (config `adapters.claude.requestable: "skip"` to drop; this raises context cost, so teams may prefer `skip`) | `.mdc` with `description` only | **degraded**: included, with its description as heading | **degraded**: `applyTo: "**"` + warning (config `skip`) | as agentsmd |
+| rule `manual` | skip + warning (`W-RULE-UNSUPPORTED`) | `.mdc` with no fields | skip + warning | skip + warning | as agentsmd |
+| skill | native | skip + warning `W-SKILL-UNSUPPORTED` | skip + warning, **none** when `codex` is also enabled and the skill targets it (it reaches Codex there) | skip + warning | native (`.agents/skills/`) |
+| agent | native | native *(flag)* | skip + warning `W-AGENT-UNSUPPORTED`, none when `codex` delivers it | skip + `W-AGENT-UNSUPPORTED` unless `agents: true` (verbatim copy + `I-COPILOT-AGENTS-UNVERIFIED`) | converted to TOML (§6.2) |
+| docs | `.rulecast/docs/` | same | same | same | same |
+
+**codex and agentsmd together.** Both would write `AGENTS.md`, so only one does: when `agentsmd` is enabled the codex
+adapter leaves the file (and its rule diagnostics) to it; a rule lands in the file when it targets `agentsmd` or
+`codex`, so `targets: [codex]` is not lost (`adapters.codex.mode` is then not read: `adapters.agentsmd.mode` decides).
+When only `codex` is enabled it plans the same file itself, reading `targets`, `adapters.codex.mode` and diagnostics
+under `codex`. The Claude `CLAUDE.md` stub `@AGENTS.md`-imports the file when either adapter is enabled.
 
 Policy: **skip + warning**, never silently drop and never fail by default. Config `onUnsupported: "warn" | "error" |
 "silent"` (default `warn`); with `error` the sync aborts for that repo before writing anything. Each skip is one
@@ -1216,3 +1234,9 @@ on Windows, macOS and Linux.
   pull requests), `docs/releasing.md` (owner checklist), `docs/roadmap.md` (open items from §15 and §16 as issue-ready
   entries) and package metadata (`files` allowlist, `repository`, `bugs`, `homepage`, `publishConfig`). The version stays
   0.3.0 in `package.json` until the owner cuts the release.
+- **Codex adapter (after S7):** new adapter id `codex` (added to the known ids accepted by `adapters` and `targets`,
+  §4 and §9.2; additive). Layout verified against the Codex docs (§6.1): rules through `AGENTS.md`, skills in
+  `.agents/skills/`, custom agents converted to `.codex/agents/<ns>--<name>.toml`. New codes
+  `I-CODEX-AGENT-FIELDS-DROPPED` and `W-CODEX-SKILL-NO-NAME`. agentsmd no longer warns about skills and agents that
+  codex delivers. The Claude adapter now records a skill file's real origin (`skills/<folder>/<file>`, was
+  `skills/<file>`) in the manifest. Not enabled by default (`sync` still defaults to `claude`, `cursor`).

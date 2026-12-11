@@ -1,0 +1,8 @@
+# managed by rulecast; edit the source, not this file
+name = "reviewer"
+description = "Reviews diffs"
+developer_instructions = """
+Be strict.
+
+Check tests.
+"""

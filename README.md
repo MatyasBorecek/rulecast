@@ -3,9 +3,9 @@
 > One source of truth for your AI-agent rules and skills, cast into **many repos** at once, without leaving a trace in git.
 
 rulecast is a small Node.js CLI. You keep your rules, skills and agents in one folder (or a git repo, or an npm
-package). `rulecast sync` writes them into the layouts that Claude Code, Cursor, AGENTS.md readers and GitHub Copilot
-expect, in as many repositories as you point it at, and `rulecast check` tells you when any of them drifted. By default
-it is invisible to git: generated files are hidden through `.git/info/exclude`, and a hash ledger lets it prune only
+package). `rulecast sync` writes them into the layouts that Claude Code, Codex, Cursor, AGENTS.md readers and GitHub
+Copilot expect, in as many repositories as you point it at, and `rulecast check` tells you when any of them drifted. By
+default it is invisible to git: generated files are hidden through `.git/info/exclude`, and a hash ledger lets it prune only
 what it wrote itself.
 
 > **Status: release candidate for 1.0.** The first npm release is pending; until it is out, build from source
@@ -64,6 +64,7 @@ Status comes from [docs/design.md §6.1](docs/design.md#61-what-each-tool-reads-
 | Tool | Rules | Skills | Agents | Layout status |
 |---|---|---|---|---|
 | Claude Code | `.claude/rules/<ns>/**` (globs become `paths`), seed `CLAUDE.md` | `.claude/skills/<name>/` | `.claude/agents/<ns>/` | **Verified** against Claude Code docs |
+| Codex | `AGENTS.md` (shared with the AGENTS.md adapter) | `.agents/skills/<name>/` | `.codex/agents/<ns>--<name>.toml` (converted from Markdown) | **Verified** against the Codex docs (skills, subagents, AGENTS.md); opt-in: `"adapters": ["claude", "codex"]` |
 | AGENTS.md | seed `AGENTS.md`, or an opt-in managed block (commit mode) | not supported | not supported | **Verified** (agents.md) |
 | GitHub Copilot | `.github/instructions/<ns>/*.instructions.md` with `applyTo`, seed `copilot-instructions.md` | skipped: path **unverified** | `.github/agents/`, opt-in (`agents: true`) | Instructions and agents **verified** (GitHub docs); skills unverified |
 | Cursor | `.cursor/rules/<ns>--<id>.mdc` (flat) | skipped | `.cursor/agents/<ns>/`, flagged unverified | **Unverified** against official docs (secondary sources only); the flat layout is chosen because it is safe either way |
@@ -127,7 +128,7 @@ cells are spelled out in [docs/comparison.md](docs/comparison.md). "Not found" m
 
 | | [rulesync](https://github.com/dyoshikawa/rulesync) 46.0.0 | [ruler](https://github.com/intellectronica/ruler) 0.3.46 | rulecast 0.3.0 |
 |---|---|---|---|
-| Tools supported | ~80 table entries (rules, MCP, commands, subagents, skills, hooks, permissions per tool) | 32 agents plus an `AGENTS.md` pseudo-target | **4** (Claude Code, Cursor, AGENTS.md, Copilot) |
+| Tools supported | ~80 table entries (rules, MCP, commands, subagents, skills, hooks, permissions per tool) | 32 agents plus an `AGENTS.md` pseudo-target | **5** (Claude Code, Codex, Cursor, AGENTS.md, Copilot) |
 | MCP, hooks, permissions | yes | MCP yes | **no** (out of scope) |
 | One command into many separate repos | not found (`outputRoots` is for directories inside one project) | not found | **yes** (list, globs or workspace folder; per-repo report; failure isolation) |
 | Source from git / npm | yes (`github`, `git`, `npm` experimental) with lockfiles | not found | yes (`github:`, `git+`, `npm:`), no lockfile: pin the ref and use `--require-pinned` |

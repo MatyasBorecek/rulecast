@@ -1,0 +1,17 @@
+[
+  {
+    "code": "W-RULE-UNSUPPORTED",
+    "severity": "warning",
+    "origin": "rules/manual-only.md"
+  },
+  {
+    "code": "I-RULE-DEGRADED",
+    "severity": "info",
+    "origin": "rules/style/naming.md"
+  },
+  {
+    "code": "I-CODEX-AGENT-FIELDS-DROPPED",
+    "severity": "info",
+    "origin": "agents/reviewer.md"
+  }
+]

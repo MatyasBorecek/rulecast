@@ -50,7 +50,7 @@ rulecast: this repository, `docs/design.md` and the CLI itself.
 | ruler "beta research preview" | README banner | |
 | Maturity row | npm `latest` versions; ruler README banner | Only versions and the banner are stated; no judgement on activity or popularity. |
 | License MIT (rulesync, ruler) | npm `latest` metadata `license` field; rulecast: `LICENSE` | |
-| rulecast: 4 tools, hide by default, many repos | `docs/design.md` §5, §6, §11 and the test suite | Own product, stated from this repository. |
+| rulecast: 5 tools, hide by default, many repos | `docs/design.md` §5, §6, §11 and the test suite | Own product, stated from this repository. |
 
 ## Where rulecast is behind
 

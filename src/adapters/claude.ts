@@ -64,7 +64,7 @@ function plan(model: SourceModel, options: AdapterOptions): AdapterResult {
         path: `${CLAUDE_LAYOUT.skills(folder)}/${f.path}`,
         content: f.bytes,
         ownership: "managed",
-        origin: `${skill.origin.slice(0, skill.origin.lastIndexOf("/"))}/${f.path}`,
+        origin: `${skill.origin}/${f.path}`,
         excludeFromGit: true,
       });
     }
@@ -80,7 +80,7 @@ function plan(model: SourceModel, options: AdapterOptions): AdapterResult {
   const seed = model.seeds[CLAUDE_LAYOUT.seed];
   files.push({
     path: CLAUDE_LAYOUT.seed,
-    content: seed ?? claudeSeedStub(ns, options.enabledAdapters.includes("agentsmd")),
+    content: seed ?? claudeSeedStub(ns, options.enabledAdapters.includes("agentsmd") || options.enabledAdapters.includes("codex")),
     ownership: "seed",
     origin: seed !== undefined ? `seed/${CLAUDE_LAYOUT.seed}` : "(generated)",
     excludeFromGit: false,

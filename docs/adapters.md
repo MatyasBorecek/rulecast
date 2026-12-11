@@ -118,6 +118,19 @@ dropped with `requestable: "skip"`). Custom agents are off by default: with `age
 verbatim to `.github/agents/<ns>--<name>.agent.md` with `I-COPILOT-AGENTS-UNVERIFIED`. In stealth mode it adds
 `I-STEALTH-INERT`, because Copilot's cloud features read only pushed files.
 
+### Codex: converting a format, sharing a file
+
+`src/adapters/codex.ts` copies skills verbatim to `.agents/skills/<folder>/` (Codex needs `name` in `SKILL.md`, so a
+missing one is `W-CODEX-SKILL-NO-NAME`) and converts each Claude-format agent into a `.codex/agents/<ns>--<name>.toml`
+file. The conversion is a pure string function: TOML basic strings (`JSON.stringify`, plus DEL escaped and lone
+surrogates replaced), the body as a multi-line basic string (`tomlMultiline` escapes `\`, `"""` and control characters). Frontmatter keys with no Codex meaning are dropped
+with `I-CODEX-AGENT-FIELDS-DROPPED`.
+
+Codex reads `AGENTS.md`, which the agentsmd adapter also writes. Two adapters planning different bytes for one path is
+`E-PLAN-DUPLICATE`, so the AGENTS.md planning lives in an exported `planAgentsMd(model, options, id, …)`: codex calls it
+under its own id only when `agentsmd` is not in `enabledAdapters`. Use the same pattern when a new tool reads a file
+another adapter already owns.
+
 ### Avoiding a clash with another adapter's seed
 
 An adapter cannot see the repo, so it cannot know a hand-written `AGENTS.md` exists. The Claude adapter instead marks its
