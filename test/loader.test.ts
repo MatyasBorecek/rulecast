@@ -134,7 +134,7 @@ test("missing source root is E-SRC-MISSING-ROOT", async () => {
 test("A1 agent without name or description", async () => {
   const errs = await errorsOf({ "agents/a.md": "---\nfoo: 1\n---\nbody" });
   assert.deepEqual(codes(errs), ["E-AGENT-MISSING-FIELD", "E-AGENT-MISSING-FIELD"]);
-  assert.ok(errs.every((e) => e.path === "agents/a.md"));
+  assert.ok(errs.every((e) => e.origin === "agents/a.md"));
 });
 
 test("A1 agent name must equal the file name", async () => {
@@ -161,13 +161,13 @@ test("A3 unknown file in rules/, skills/, agents/ and seed/", async () => {
 test("A4 uppercase ids are rejected, so case-only duplicates cannot exist", async () => {
   const errs = await errorsOf({ "rules/Foo.md": RULE, "rules/foo.md": RULE });
   assert.deepEqual(codes(errs), ["E-SRC-BAD-ID"]);
-  assert.equal(errs[0]?.path, "rules/Foo.md");
+  assert.equal(errs[0]?.origin, "rules/Foo.md");
 });
 
 test("A5 bad YAML reports file and line", async () => {
   const errs = await errorsOf({ "rules/x.md": "---\ndescription: [unclosed\n---\nbody" });
   assert.deepEqual(codes(errs), ["E-FM-YAML"]);
-  assert.equal(errs[0]?.path, "rules/x.md");
+  assert.equal(errs[0]?.origin, "rules/x.md");
   assert.ok((errs[0]?.line ?? 0) >= 2);
 });
 
@@ -209,7 +209,7 @@ test("A10 symlink in the source is rejected", async (t) => {
     await assert.rejects(loadSource(dir), (err: unknown) => {
       assert.ok(err instanceof SourceLoadError);
       assert.deepEqual(codes(err.errors), ["E-SRC-SYMLINK"]);
-      assert.equal(err.errors[0]?.path, "rules/link.md");
+      assert.equal(err.errors[0]?.origin, "rules/link.md");
       return true;
     });
   } finally {
@@ -288,7 +288,7 @@ test("config: valid source config is parsed", async () => {
 test("config: invalid JSON reports a position", async () => {
   const errs = await errorsOf({ "rulecast.source.json": "{\n  \"name\": \n}" });
   assert.deepEqual(codes(errs), ["E-CONFIG-BAD-JSON"]);
-  assert.equal(errs[0]?.path, "rulecast.source.json");
+  assert.equal(errs[0]?.origin, "rulecast.source.json");
 });
 
 test("config: unknown key suggests the close match", async () => {
@@ -345,7 +345,7 @@ test("A10 junction to a directory is rejected", async (t) => {
 test("unknown root entries warn; a case variant of a known folder is an error", async () => {
   const model = await loadOk({ "rule/a.md": RULE, "README.md": "x", "_notes/x.md": "x", "rules/a.md": RULE });
   assert.deepEqual(
-    model.diagnostics.filter((d) => d.code === "W-SRC-UNKNOWN-ENTRY").map((d) => d.path),
+    model.diagnostics.filter((d) => d.code === "W-SRC-UNKNOWN-ENTRY").map((d) => d.origin),
     ["README.md", "rule"],
   );
   const errs = await errorsOf({ "Rules/a.md": RULE });

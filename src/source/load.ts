@@ -91,11 +91,11 @@ async function topLevelDir(root: string, name: string, sink: DiagnosticSink): Pr
     return { kind: "missing" };
   }
   if (st.isSymbolicLink()) {
-    sink.error("E-SRC-SYMLINK", `\`${name}\` is a symlink or junction; links are not allowed in a source`, { path: name });
+    sink.error("E-SRC-SYMLINK", `\`${name}\` is a symlink or junction; links are not allowed in a source`, { origin: name });
     return { kind: "bad" };
   }
   if (!st.isDirectory()) {
-    sink.error("E-SRC-UNKNOWN-FILE", `\`${name}\` must be a directory`, { path: name });
+    sink.error("E-SRC-UNKNOWN-FILE", `\`${name}\` must be a directory`, { origin: name });
     return { kind: "bad" };
   }
   return { kind: "dir" };
@@ -118,12 +118,12 @@ async function walkFiles(dir: string, prefix: string, sink: DiagnosticSink, opts
       const isDir = e.isDirectory();
       if (opts.skip?.(e.name, isDir)) continue;
       if (e.isSymbolicLink()) {
-        sink.error("E-SRC-SYMLINK", "symlinks and junctions are not allowed in a source", { path: `${prefix}/${childRel}` });
+        sink.error("E-SRC-SYMLINK", "symlinks and junctions are not allowed in a source", { origin: `${prefix}/${childRel}` });
         continue;
       }
       if (isDir) await visit(childAbs, childRel);
       else if (e.isFile()) out.push({ rel: childRel, abs: childAbs });
-      else sink.error("E-SRC-UNKNOWN-FILE", "not a regular file", { path: `${prefix}/${childRel}` });
+      else sink.error("E-SRC-UNKNOWN-FILE", "not a regular file", { origin: `${prefix}/${childRel}` });
     }
   };
   await visit(dir, "");
@@ -137,7 +137,7 @@ function decodeText(bytes: Uint8Array, path: string, sink: DiagnosticSink): stri
     // `fatal` rejects invalid UTF-8; a leading BOM is stripped by default.
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    sink.error("E-SRC-ENCODING", "file is not valid UTF-8", { path, origin: path });
+    sink.error("E-SRC-ENCODING", "file is not valid UTF-8", { origin: path });
     return undefined;
   }
 }
@@ -145,7 +145,7 @@ function decodeText(bytes: Uint8Array, path: string, sink: DiagnosticSink): stri
 const toLf = (text: string): string => text.replace(/\r\n?/g, "\n");
 
 function reportFrontmatterErrors(fm: Frontmatter, path: string, sink: DiagnosticSink): boolean {
-  for (const e of fm.errors) sink.error(e.code, e.message, { path, origin: path, line: e.line });
+  for (const e of fm.errors) sink.error(e.code, e.message, { origin: path, line: e.line });
   return fm.errors.length > 0;
 }
 
@@ -170,10 +170,10 @@ async function checkRootEntries(root: string, sink: DiagnosticSink): Promise<voi
     if (known.has(e.name) || e.name.startsWith(".") || e.name.startsWith("_") || JUNK_FILES.has(e.name)) continue;
     const variant = [...known].find((k) => k.toLowerCase() === e.name.toLowerCase());
     if (variant) {
-      sink.error("E-SRC-UNKNOWN-FILE", `\`${e.name}\` must be spelled \`${variant}\` (names are case-sensitive)`, { path: e.name });
+      sink.error("E-SRC-UNKNOWN-FILE", `\`${e.name}\` must be spelled \`${variant}\` (names are case-sensitive)`, { origin: e.name });
     } else {
       sink.warn("W-SRC-UNKNOWN-ENTRY", `\`${e.name}\` is not part of a rulecast source and is ignored`, {
-        path: e.name,
+        origin: e.name,
         hint: `known entries: ${[...known].join(", ")}; prefix with \`_\` or \`.\` to silence this`,
       });
     }
@@ -188,13 +188,13 @@ async function loadConfig(root: string, sink: DiagnosticSink, cliVersion: string
   try {
     const st = await lstat(join(root, SOURCE_CONFIG_FILE));
     if (st.isSymbolicLink()) {
-      sink.error("E-SRC-SYMLINK", `${SOURCE_CONFIG_FILE} is a symlink; links are not allowed in a source`, { path: SOURCE_CONFIG_FILE });
+      sink.error("E-SRC-SYMLINK", `${SOURCE_CONFIG_FILE} is a symlink; links are not allowed in a source`, { origin: SOURCE_CONFIG_FILE });
       return {};
     }
     bytes = await readFile(join(root, SOURCE_CONFIG_FILE));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-    sink.error("E-SRC-READ", `cannot read ${SOURCE_CONFIG_FILE}: ${(err as Error).message}`, { path: SOURCE_CONFIG_FILE });
+    sink.error("E-SRC-READ", `cannot read ${SOURCE_CONFIG_FILE}: ${(err as Error).message}`, { origin: SOURCE_CONFIG_FILE });
     return {};
   }
   const text = decodeText(bytes, SOURCE_CONFIG_FILE, sink);
@@ -216,7 +216,7 @@ async function loadRules(root: string, sink: DiagnosticSink): Promise<Rule[]> {
     const origin = `rules/${f.rel}`;
     if (!f.rel.endsWith(".md")) {
       sink.error("E-SRC-UNKNOWN-FILE", "only Markdown rule files (*.md) are allowed in rules/", {
-        path: origin,
+        origin,
         hint: "rename it, prefix the name with `_` or `.` to ignore it, or move it out of rules/",
       });
       continue;
@@ -227,13 +227,13 @@ async function loadRules(root: string, sink: DiagnosticSink): Promise<Rule[]> {
       .map((s) => ({ s, p: ruleSegmentProblem(s) }))
       .find((x) => x.p !== undefined);
     if (problem) {
-      sink.error("E-SRC-BAD-ID", `rule id segment \`${problem.s}\` ${problem.p}`, { path: origin, origin });
+      sink.error("E-SRC-BAD-ID", `rule id segment \`${problem.s}\` ${problem.p}`, { origin });
       continue;
     }
     const key = id.toLowerCase();
     const prior = seen.get(key);
     if (prior !== undefined) {
-      sink.error("E-SRC-DUPLICATE-ID", `rule id \`${id}\` duplicates ${prior} (ids are case-insensitive)`, { path: origin, origin });
+      sink.error("E-SRC-DUPLICATE-ID", `rule id \`${id}\` duplicates ${prior} (ids are case-insensitive)`, { origin });
       continue;
     }
     seen.set(key, origin);
@@ -263,7 +263,6 @@ function parseRule(id: string, origin: string, text: string, sink: DiagnosticSin
     if (RULE_FIELDS.has(key)) continue;
     Object.defineProperty(extra, key, { value: fm.data[key], enumerable: true, writable: true, configurable: true });
     sink.warn("W-RULE-UNKNOWN-FIELD", `unknown frontmatter key \`${key}\` (kept, not emitted)`, {
-      path: origin,
       origin,
       ...(fm.keyLine(key) !== undefined ? { line: fm.keyLine(key) as number } : {}),
     });
@@ -272,11 +271,10 @@ function parseRule(id: string, origin: string, text: string, sink: DiagnosticSin
   const meta: RuleMeta = { globs, alwaysApply, targets, passthrough, extra, ...(description !== undefined ? { description } : {}) };
   const kind = ruleKind(meta);
   if (kind === "manual" && description === undefined) {
-    sink.warn("W-RULE-NO-DESCRIPTION", "manual rule has no description", { path: origin, origin, line: 1 });
+    sink.warn("W-RULE-NO-DESCRIPTION", "manual rule has no description", { origin, line: 1 });
   }
   if (kind !== "manual" && fm.body.trim() === "") {
     sink.error("E-RULE-EMPTY-BODY", `a ${kind} rule must have a body`, {
-      path: origin,
       origin,
       line: fm.bodyLine,
       hint: "only manual rules may be empty",
@@ -300,16 +298,16 @@ async function loadSkills(root: string, sink: DiagnosticSink): Promise<Skill[]> 
     if (e.name.startsWith(".") || e.name.startsWith("_")) continue;
     const dirPath = `skills/${e.name}`;
     if (e.isSymbolicLink()) {
-      sink.error("E-SRC-SYMLINK", "symlinks and junctions are not allowed in a source", { path: dirPath });
+      sink.error("E-SRC-SYMLINK", "symlinks and junctions are not allowed in a source", { origin: dirPath });
       continue;
     }
     if (!e.isDirectory()) {
-      sink.error("E-SRC-UNKNOWN-FILE", "skills/ may only contain skill directories", { path: dirPath });
+      sink.error("E-SRC-UNKNOWN-FILE", "skills/ may only contain skill directories", { origin: dirPath });
       continue;
     }
     const problem = nameProblem(e.name);
     if (problem) {
-      sink.error("E-SRC-BAD-ID", `skill name \`${e.name}\` ${problem}`, { path: dirPath, origin: dirPath });
+      sink.error("E-SRC-BAD-ID", `skill name \`${e.name}\` ${problem}`, { origin: dirPath });
       continue;
     }
     const found = await walkFiles(join(root, "skills", e.name), dirPath, sink, { skip: junkSkip });
@@ -319,7 +317,7 @@ async function loadSkills(root: string, sink: DiagnosticSink): Promise<Skill[]> 
 
     const skillMd = files.find((f) => f.path === "SKILL.md");
     if (!skillMd) {
-      sink.error("E-SRC-SKILL-NO-SKILLMD", `skill \`${e.name}\` has no SKILL.md`, { path: dirPath, origin: dirPath });
+      sink.error("E-SRC-SKILL-NO-SKILLMD", `skill \`${e.name}\` has no SKILL.md`, { origin: dirPath });
       continue;
     }
     const origin = `${dirPath}/SKILL.md`;
@@ -334,10 +332,9 @@ async function loadSkills(root: string, sink: DiagnosticSink): Promise<Skill[]> 
     const targets = readTargets(ctx);
     if (sink.errors.length > before) continue;
 
-    if (description === "") sink.warn("W-SKILL-NO-DESCRIPTION", "SKILL.md has no description", { path: origin, origin, line: 1 });
+    if (description === "") sink.warn("W-SKILL-NO-DESCRIPTION", "SKILL.md has no description", { origin, line: 1 });
     if (declaredName !== undefined && declaredName !== e.name) {
       sink.warn("W-SKILL-NAME-MISMATCH", `SKILL.md \`name: ${declaredName}\` differs from the folder name \`${e.name}\``, {
-        path: origin,
         origin,
         ...(fm.valueLine("name") !== undefined ? { line: fm.valueLine("name") as number } : {}),
       });
@@ -346,7 +343,6 @@ async function loadSkills(root: string, sink: DiagnosticSink): Promise<Skill[]> 
     const prior = declared.get(identity);
     if (prior !== undefined) {
       sink.error("E-SRC-DUPLICATE-NAME", `skill name \`${identity}\` is also used by ${prior}`, {
-        path: origin,
         origin,
         ...(fm.valueLine("name") !== undefined ? { line: fm.valueLine("name") as number } : {}),
       });
@@ -371,13 +367,13 @@ async function loadAgents(root: string, sink: DiagnosticSink): Promise<Agent[]> 
   for (const f of files) {
     const origin = `agents/${f.rel}`;
     if (f.rel.includes("/") || !f.rel.endsWith(".md")) {
-      sink.error("E-SRC-UNKNOWN-FILE", "agents/ may only contain <name>.md files", { path: origin });
+      sink.error("E-SRC-UNKNOWN-FILE", "agents/ may only contain <name>.md files", { origin: origin });
       continue;
     }
     const name = f.rel.slice(0, -".md".length);
     const problem = nameProblem(name);
     if (problem) {
-      sink.error("E-SRC-BAD-ID", `agent name \`${name}\` ${problem}`, { path: origin, origin });
+      sink.error("E-SRC-BAD-ID", `agent name \`${name}\` ${problem}`, { origin });
       continue;
     }
     const raw = toBytes(await readFile(f.abs));
@@ -393,7 +389,6 @@ async function loadAgents(root: string, sink: DiagnosticSink): Promise<Agent[]> 
 
     const missing = (key: string): void =>
       sink.error("E-AGENT-MISSING-FIELD", `agent frontmatter needs a non-empty \`${key}\``, {
-        path: origin,
         origin,
         line: fm.present ? 1 : 1,
         hint: "Claude Code skips agents without name and description",
@@ -402,7 +397,6 @@ async function loadAgents(root: string, sink: DiagnosticSink): Promise<Agent[]> 
     if (!description && !sink.errors.slice(before).some((d) => d.message.startsWith("`description`"))) missing("description");
     if (declaredName && declaredName !== name) {
       sink.error("E-AGENT-NAME-MISMATCH", `agent \`name: ${declaredName}\` must equal the file name \`${name}\``, {
-        path: origin,
         origin,
         ...(fm.valueLine("name") !== undefined ? { line: fm.valueLine("name") as number } : {}),
       });
@@ -432,7 +426,7 @@ async function loadSeeds(root: string, sink: DiagnosticSink): Promise<Record<str
     const origin = `seed/${f.rel}`;
     if (!(SEED_PATHS as readonly string[]).includes(f.rel)) {
       sink.error("E-SRC-UNKNOWN-FILE", `not a known seed file`, {
-        path: origin,
+        origin,
         hint: `known seed files: ${SEED_PATHS.join(", ")}`,
       });
       continue;

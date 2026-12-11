@@ -15,7 +15,6 @@ export interface FieldContext {
 
 export function fieldError(ctx: FieldContext, code: string, key: string, message: string, hint?: string): void {
   ctx.sink.error(code, message, {
-    path: ctx.path,
     origin: ctx.path,
     ...(ctx.fm.valueLine(key) !== undefined ? { line: ctx.fm.valueLine(key) as number } : {}),
     ...(hint !== undefined ? { hint } : {}),

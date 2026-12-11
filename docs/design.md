@@ -400,7 +400,7 @@ parsed (`gitdir:`).
 
 **Locking.** A run takes `<git-dir>/rulecast/lock` (create-exclusive, holds pid + start time, considered stale if the
 pid is gone or older than 10 minutes) for the manifest, and `<common>/rulecast/exclude.lock` while rewriting the
-shared exclude block. A busy lock waits up to 10 s, then `E-LOCKED` for that repo. The source cache is populated in a
+shared exclude block. A busy lock waits up to 10 s, then `E-LOCK` for that repo. The source cache is populated in a
 temp dir and renamed into place (atomic), so concurrent runs are safe.
 
 ### 7.2 Manifest format [frozen]
@@ -530,7 +530,10 @@ interface Diagnostic {
   code: string;                       // "W-SKILL-UNSUPPORTED" ...; stable, documented
   severity: "error" | "warning" | "info";
   message: string;
-  adapter?: string; origin?: string; path?: string; line?: number;
+  adapter?: string;
+  origin?: string;                    // SOURCE side: source-relative POSIX path (`rules/style/naming.md`); `line` refers to it
+  path?: string;                      // TARGET side: repo-relative path, set by the engine only; never carries a line
+  line?: number;
   hint?: string;                      // actionable advice; printed on its own indented line (added in S1)
 }
 ```
@@ -1034,3 +1037,19 @@ on Windows, macOS and Linux.
   `agents/` and top-level `skills/` as in `rules/`; §3.1 documents the loader details. Unknown root entries warn (`W-SRC-UNKNOWN-ENTRY`), case variants of known names are errors; file-system failures become
   `E-SRC-READ`; `--json` also covers usage errors. No change to the frozen CLI
   surface (§11): the S1 shell implements it, commands other than `--help`/`--version` are stubs (exit 2).
+- **S2:** cast engine (`src/engine/`), `sync` wired with `--dry-run`/`--json`. No change to the frozen formats
+  (§7.2 manifest, §7.3 exclude block, §11 CLI). Deviations and additions:
+  - `Diagnostic.origin` is source-side, `Diagnostic.path` target-side (§8.1); the S1 loader only sets `origin`.
+  - Plan entries gain the action `forget` (manifest-only change: seed adopted, deleted or no longer planned, or a
+    pruned file already gone). `block` ownership reports `E-OWNERSHIP-UNSUPPORTED` until S6.
+  - A seed deleted while still tracked is not recreated in that run (entry dropped); the next sync sees a missing
+    path with no entry and creates it again. Decide in S3 whether that is acceptable.
+  - `--source` accepts a local path only until S4. Adapters come from an injectable registry (`CliIo.registry`);
+    S2 ships none, tests inject a fake one.
+  - New codes: `E-LOCK`, `E-ADAPTER-UNKNOWN`, `E-CONFIG-NO-SOURCE`, `E-CONFIG-NO-ADAPTERS`, `E-SRC-INVALID`,
+    `W-NOT-A-REPO` (non-git target skipped without `--allow-non-git`), `E-APPLY`.
+    Also: `E-LOCK` replaces `E-LOCKED` (§7.1), `E-TARGET-MISSING`, `E-TARGET-NOT-ROOT`, `E-INTERNAL`, `E-UNSAFE-PATH`,
+    `E-EXCLUDE-MARKERS`, `E-OWNERSHIP-UNSUPPORTED`, `E-SRC-MISSING-ROOT` (source folder absent), `W-ORPHAN`, `W-FORCE-IGNORED`.
+  - Known gaps (S3): directories created by a crashed run are recorded in `dirs` only by the next successful run (so they are
+    not pruned later); `--dry-run` does not validate the exclude markers; in-repo symlinks at a planned path are tolerated
+    (only links leading outside the repo are `E-UNSAFE-PATH`); worktree exclude union always includes other worktrees' seeds.

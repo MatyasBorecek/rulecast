@@ -64,17 +64,17 @@ export function parseSourceConfig(text: string, sink: DiagnosticSink, cliVersion
   } catch (err) {
     const message = (err as Error).message;
     const line = parseErrorLine(text, message);
-    sink.error("E-CONFIG-BAD-JSON", `invalid JSON: ${message}`, { path, ...(line !== undefined ? { line } : {}) });
+    sink.error("E-CONFIG-BAD-JSON", `invalid JSON: ${message}`, { origin: path, ...(line !== undefined ? { line } : {}) });
     return config;
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    sink.error("E-CONFIG-BAD-VALUE", "the config must be a JSON object", { path, line: 1 });
+    sink.error("E-CONFIG-BAD-VALUE", "the config must be a JSON object", { origin: path, line: 1 });
     return config;
   }
   const obj = raw as Record<string, unknown>;
   const bad = (key: string, message: string, hint?: string): void =>
     sink.error("E-CONFIG-BAD-VALUE", `\`${key}\`: ${message}`, {
-      path,
+      origin: path,
       ...(keyLine(text, key) !== undefined ? { line: keyLine(text, key) as number } : {}),
       ...(hint !== undefined ? { hint } : {}),
     });
@@ -87,12 +87,12 @@ export function parseSourceConfig(text: string, sink: DiagnosticSink, cliVersion
       sink.warn(
         "W-CONFIG-IGNORED-KEY",
         `\`${key}\` is a consumer-config key and is ignored in a source's ${SOURCE_CONFIG_FILE}`,
-        { path, ...at, hint: "put it in rulecast.config.json of the consuming side" },
+        { origin: path, ...at, hint: "put it in rulecast.config.json of the consuming side" },
       );
     } else {
       const guess = didYouMean(key, ALLOWED_KEYS);
       sink.error("E-CONFIG-UNKNOWN-KEY", `unknown key \`${key}\``, {
-        path,
+        origin: path,
         ...at,
         hint: guess ? `did you mean \`${guess}\`?` : `allowed keys: ${ALLOWED_KEYS.join(", ")}`,
       });
@@ -143,7 +143,7 @@ export function parseSourceConfig(text: string, sink: DiagnosticSink, cliVersion
       config.rulecast = v;
       if (compareVersions(cliVersion, v) < 0) {
         sink.error("E-SOURCE-TOO-NEW", `this source needs rulecast >= ${v}, but this is ${cliVersion}`, {
-          path,
+          origin: path,
           ...(keyLine(text, "rulecast") !== undefined ? { line: keyLine(text, "rulecast") as number } : {}),
           hint: "upgrade rulecast",
         });

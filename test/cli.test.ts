@@ -98,7 +98,7 @@ test("a flag from another command is unknown here", async () => {
 });
 
 test("stubs print E-NOT-IMPLEMENTED and exit 2", async () => {
-  for (const c of COMMANDS) {
+  for (const c of COMMANDS.filter((x) => x !== "sync")) {
     const r = await run(...minimal(c));
     assert.equal(r.code, 2, c);
     assert.equal(r.out, "");
@@ -107,7 +107,7 @@ test("stubs print E-NOT-IMPLEMENTED and exit 2", async () => {
 });
 
 test("stub with --json prints one JSON error document to stdout", async () => {
-  const r = await run("sync", "--json");
+  const r = await run("check", "--json");
   assert.equal(r.code, 2);
   const doc = JSON.parse(r.out) as { schema: number; ok: boolean; error: { code: string; message: string } };
   assert.equal(doc.schema, 1);
@@ -170,7 +170,7 @@ test("option value validation", async () => {
   ]) {
     assert.equal((await run(...argv)).code, 2, argv.join(" "));
   }
-  assert.equal((await run("sync", "--concurrency", "8")).err.startsWith("E-NOT-IMPLEMENTED"), true);
+  assert.equal((await run("check")).err.startsWith("E-NOT-IMPLEMENTED"), true);
 });
 
 test("init and import accept their positionals and flags", () => {

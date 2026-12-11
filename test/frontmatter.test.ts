@@ -50,7 +50,7 @@ test("a --- line inside the body does not end anything", () => {
 });
 
 test("formatDiagnostic prints code, location and hint", () => {
-  const text = formatDiagnostic({ code: "E-X", severity: "error", message: "bad", path: "rules/a.md", line: 3, hint: "fix it" });
+  const text = formatDiagnostic({ code: "E-X", severity: "error", message: "bad", origin: "rules/a.md", line: 3, hint: "fix it" });
   assert.equal(text, "E-X: bad (rules/a.md:3)\n  hint: fix it");
   assert.equal(formatDiagnostic({ code: "W-Y", severity: "warning", message: "m" }), "W-Y: m");
 });

@@ -134,7 +134,6 @@
   },
   "diagnostics": [
     {
-      "path": "rules/testing/manual-checklist.md",
       "origin": "rules/testing/manual-checklist.md",
       "line": 1,
       "code": "W-RULE-NO-DESCRIPTION",

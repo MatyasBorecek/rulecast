@@ -4,3 +4,7 @@ export * from "./version.js";
 export * from "./source/model.js";
 export * from "./source/load.js";
 export { SOURCE_CONFIG_FILE } from "./source/config.js";
+export * from "./adapter.js";
+export { syncRepo, countEntries, sourceTreeHash } from "./engine/sync.js";
+export type { RepoResult, RepoCounts, SyncRepoOptions, SourceRecord } from "./engine/sync.js";
+export { buildPlan } from "./engine/plan.js";
