@@ -99,18 +99,18 @@ Rules:
 
 - Every top-level folder is optional. An empty source is valid (sync then prunes everything we wrote earlier).
 - File types: `rules/**/*.md` only (`.mdc` is a *target* format, not a source format). Other files in `rules/` are
-  an error `E-SRC-UNKNOWN-FILE` (typos should not be silently ignored); files starting with `.` or `_` are ignored in
-  `rules/`. In `seed/` only the known seed paths (`CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`) are
+  an error `E-SRC-UNKNOWN-FILE` (typos should not be silently ignored); files and directories starting with `.` or `_` are
+  ignored in `rules/` (and in `agents/`, and as top-level entries of `skills/`). In `seed/` only the known seed paths (`CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`) are
   accepted; anything else is `E-SRC-UNKNOWN-FILE`. Inside skill dirs `.DS_Store`, `Thumbs.db`, `__pycache__/` and
   `.git/` are skipped.
 - **Id charset.** Each `/`-separated rule id segment matches `[a-z0-9][a-z0-9._-]*` (NFC, lowercase), must not end in
-  `.` and must not be a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`–`9`, `lpt1`–`9`); violations
+  `.` and its part before the first `.` must not be a Windows reserved device name (`aux.txt` is reserved too, as on Windows) (`con`, `prn`, `aux`, `nul`, `com1`–`9`, `lpt1`–`9`); violations
   are `E-SRC-BAD-ID`. Ids are therefore unique case-insensitively by construction. Skill and agent names:
   `[a-z0-9][a-z0-9-]*`, same reserved-name rule. Duplicate skill or agent names → error.
 - **Symlinks and junctions in a source tree are rejected** (`E-SRC-SYMLINK`): a git source can contain a link to
   `~/.ssh/…` which would otherwise be copied into repos (on Windows git often checks links out as plain files,
   so behaviour must not depend on the OS). `path` (§9.3) and `extraSource` must not contain `..` segments or resolve
-  outside the fetched tree (`E-SRC-PATH`).
+  outside the fetched tree (`E-SRC-PATH`); the S1 source config has no such keys, so this check ships with S4.
 - A skill directory must contain `SKILL.md`; the whole directory is copied, bytes unchanged (binary safe).
 - An agent must have `name` (equal to the file stem) and `description` in its frontmatter (Claude Code skips agents
   without them, so rulecast validates early).
@@ -134,7 +134,7 @@ interface SourceModel {
   docs: SourceFile[];                   // sorted by path
   seeds: Record<string, string>;        // key = repo-relative path, e.g. "CLAUDE.md", ".github/copilot-instructions.md"
   config: SourceConfig;                 // §9.4
-  diagnostics: Diagnostic[];            // loader warnings (never errors; errors throw SourceError[])
+  diagnostics: Diagnostic[];            // loader warnings (never errors; errors are thrown as one `SourceLoadError` carrying every error and warning found, `errors: Diagnostic[]`)
 }
 interface Rule   { id: string; origin: string; meta: RuleMeta; body: string; }
 interface Skill  { name: string; description: string; origin: string; targets: TargetFilter;
@@ -148,6 +148,26 @@ Everything is sorted so adapter output is deterministic. **Rule files** are norm
 because rulecast re-emits them. **Skills, agents and docs keep their raw bytes** in the model (a BOM or CRLF inside
 them is preserved on disk); they are decoded (BOM stripped) only for frontmatter parsing. Line-ending
 normalisation exists only inside the *hash function* (§5), and only for text files.
+
+---
+
+### 3.1 Loader behaviour fixed in S1
+
+Details the sections above left open; the loader (`src/source/load.ts`) implements exactly this.
+
+- **Errors are collected, not fail-fast.** `loadSource` reports every problem it can find in one pass.
+- **Skills.** The name is the directory name (charset above). `SKILL.md` is required (`E-SRC-SKILL-NO-SKILLMD`).
+  A frontmatter `name` that differs from the directory is `W-SKILL-NAME-MISMATCH`; two skills declaring the same
+  name are `E-SRC-DUPLICATE-NAME`. A missing `description` is `W-SKILL-NO-DESCRIPTION` (description `""`).
+- **Agents.** `agents/<name>.md`, flat. Frontmatter needs `name` (equal to the file stem, else
+  `E-AGENT-NAME-MISMATCH`) and `description` (`E-AGENT-MISSING-FIELD`).
+- **Rules.** Non-manual rules need a non-empty body (`E-RULE-EMPTY-BODY`); `W-RULE-NO-DESCRIPTION` only fires for
+  manual rules. Unknown frontmatter keys are `W-RULE-UNKNOWN-FIELD` and kept in `meta.extra`.
+- **Encoding.** Text files that the loader parses must be valid UTF-8 (`E-SRC-ENCODING`). YAML alias expansion is
+  capped (100) so an alias bomb is an `E-FM-YAML`, not a hang.
+- **Source config** (`rulecast.source.json`): `E-CONFIG-BAD-JSON`, `E-CONFIG-BAD-VALUE`,
+  `E-CONFIG-UNKNOWN-KEY` (with did-you-mean), `W-CONFIG-IGNORED-KEY` for consumer-only keys, `E-SOURCE-TOO-NEW`.
+- **Ordering** of every list is by Unicode code point, never by locale.
 
 ---
 
@@ -511,6 +531,7 @@ interface Diagnostic {
   severity: "error" | "warning" | "info";
   message: string;
   adapter?: string; origin?: string; path?: string; line?: number;
+  hint?: string;                      // actionable advice; printed on its own indented line (added in S1)
 }
 ```
 
@@ -866,7 +887,7 @@ on Windows, macOS and Linux.
 - A3 unknown file in `rules/` → `E-SRC-UNKNOWN-FILE`. A4 case-insensitive duplicate ids → error.
 - A5 invalid frontmatter YAML → error positions. A6 `alwaysApply: "yes"` → type error. A7 unknown `targets` id.
 - A8 unknown top-level frontmatter key → warning, kept in `extra`. A9 `..` in globs rejected.
-- A10 symlink in the source → `E-SRC-SYMLINK`; `..` in config `path`/`extraSource` → `E-SRC-PATH`.
+- A10 symlink in the source → `E-SRC-SYMLINK`; `..` in config `path`/`extraSource` → `E-SRC-PATH` (S4, with the keys).
 - A11 BOM in a binary skill asset untouched; invalid UTF-8 in a rule → error with path. A12 missing closing `---` →
   error with line. A13 YAML alias bomb (nested anchors) stopped by the alias cap, no hang.
 - A14 duplicate skill/agent names → error. A15 id with reserved Windows name (`con`) or bad charset → `E-SRC-BAD-ID`.
@@ -1003,3 +1024,13 @@ on Windows, macOS and Linux.
 6. **MCP/hooks/permissions** – out of scope until there is real demand.
 7. **Windows long paths / junction handling** – covered by the safety tests; decide whether to require
    `core.longpaths` guidance in docs after S1's CI results.
+
+---
+
+## 16. Changelog
+
+- **S1:** `Diagnostic.hint` added (§8.1); loader throws `SourceLoadError` instead of a bare error array (§3);
+  reserved Windows names are checked on the part before the first `.` (§3); dot/underscore entries are ignored in
+  `agents/` and top-level `skills/` as in `rules/`; §3.1 documents the loader details. Unknown root entries warn (`W-SRC-UNKNOWN-ENTRY`), case variants of known names are errors; file-system failures become
+  `E-SRC-READ`; `--json` also covers usage errors. No change to the frozen CLI
+  surface (§11): the S1 shell implements it, commands other than `--help`/`--version` are stubs (exit 2).

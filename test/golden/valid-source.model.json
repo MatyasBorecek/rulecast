@@ -1,0 +1,145 @@
+{
+  "rules": [
+    {
+      "id": "general",
+      "origin": "rules/general.md",
+      "meta": {
+        "globs": [],
+        "alwaysApply": true,
+        "targets": {
+          "include": [],
+          "exclude": []
+        },
+        "passthrough": {},
+        "extra": {},
+        "description": "Project-wide conventions"
+      },
+      "body": "# General\n\nKeep commits small. Write tests for new behaviour in acme-shop.\n"
+    },
+    {
+      "id": "style/comments",
+      "origin": "rules/style/comments.md",
+      "meta": {
+        "globs": [],
+        "alwaysApply": false,
+        "targets": {
+          "include": [
+            "claude"
+          ],
+          "exclude": []
+        },
+        "passthrough": {},
+        "extra": {},
+        "description": "When to write code comments"
+      },
+      "body": "Comment the why, not the what.\n"
+    },
+    {
+      "id": "style/naming",
+      "origin": "rules/style/naming.md",
+      "meta": {
+        "globs": [
+          "src/**/*.ts",
+          "test/**/*.ts"
+        ],
+        "alwaysApply": false,
+        "targets": {
+          "include": [],
+          "exclude": []
+        },
+        "passthrough": {},
+        "extra": {},
+        "description": "Naming conventions for TypeScript code"
+      },
+      "body": "Use `camelCase` for functions and `PascalCase` for types in todo-api.\n"
+    },
+    {
+      "id": "testing/manual-checklist",
+      "origin": "rules/testing/manual-checklist.md",
+      "meta": {
+        "globs": [],
+        "alwaysApply": false,
+        "targets": {
+          "include": [],
+          "exclude": []
+        },
+        "passthrough": {
+          "claude": {
+            "paths": [
+              "tests/**"
+            ]
+          }
+        },
+        "extra": {}
+      },
+      "body": ""
+    }
+  ],
+  "skills": [
+    {
+      "name": "release-notes",
+      "description": "Draft release notes from merged pull requests.",
+      "origin": "skills/release-notes",
+      "targets": {
+        "include": [],
+        "exclude": []
+      },
+      "files": [
+        {
+          "path": "SKILL.md",
+          "size": 170
+        },
+        {
+          "path": "logo.png",
+          "size": 16
+        },
+        {
+          "path": "templates/notes.md",
+          "size": 29
+        }
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "name": "reviewer",
+      "description": "Reviews a diff for correctness and style.",
+      "origin": "agents/reviewer.md",
+      "targets": {
+        "include": [],
+        "exclude": []
+      },
+      "raw": 121
+    }
+  ],
+  "docs": [
+    {
+      "path": "README.md",
+      "size": 56
+    }
+  ],
+  "seeds": {
+    "CLAUDE.md": "# acme-shop\n\nSeed text for new repos.\n"
+  },
+  "config": {
+    "schema": 1,
+    "name": "acme-shop-rules",
+    "description": "Shared rules for the acme-shop and todo-api repos.",
+    "adapters": [
+      "claude",
+      "cursor"
+    ],
+    "namespace": "rulecast",
+    "rulecast": "0.0.0"
+  },
+  "diagnostics": [
+    {
+      "path": "rules/testing/manual-checklist.md",
+      "origin": "rules/testing/manual-checklist.md",
+      "line": 1,
+      "code": "W-RULE-NO-DESCRIPTION",
+      "severity": "warning",
+      "message": "manual rule has no description"
+    }
+  ]
+}

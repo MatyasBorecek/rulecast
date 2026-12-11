@@ -5,3 +5,4 @@ coverage/
 .DS_Store
 .env
 .claude/settings.local.json
+*.tsbuildinfo

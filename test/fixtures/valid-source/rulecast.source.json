@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "name": "acme-shop-rules",
+  "description": "Shared rules for the acme-shop and todo-api repos.",
+  "adapters": ["claude", "cursor"],
+  "namespace": "rulecast",
+  "rulecast": "0.0.0"
+}

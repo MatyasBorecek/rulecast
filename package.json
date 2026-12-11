@@ -4,9 +4,23 @@
   "description": "One source of truth for AI-agent rules and skills, cast into Claude Code, Cursor, AGENTS.md and Copilot across every repo.",
   "type": "module",
   "bin": { "rulecast": "./dist/cli.js" },
-  "files": ["dist"],
+  "files": ["dist", "schema"],
   "engines": { "node": ">=20" },
-  "scripts": {},
+  "scripts": {
+    "clean": "node scripts/clean.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "test": "node scripts/run-tests.mjs",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
+  },
+  "dependencies": {
+    "yaml": "^2.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  },
   "keywords": ["claude-code", "cursor", "agents-md", "copilot", "ai-rules", "cli"],
   "license": "MIT"
 }

@@ -1,0 +1,51 @@
+import { commandHelp, topLevelHelp, usageLine } from "./help.js";
+import { parseCommandLine } from "./options.js";
+import type { CommandName } from "./options.js";
+import { VERSION } from "../version.js";
+
+/** Everything the CLI touches in the outside world, so tests can run it in-process. */
+export interface CliIo {
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+  cwd: string;
+  env: Record<string, string | undefined>;
+}
+
+export const EXIT_OK = 0;
+export const EXIT_DRIFT = 1;
+export const EXIT_ERROR = 2;
+
+const PHASES: Record<CommandName, string> = {
+  sync: "S2",
+  check: "S5",
+  init: "S3",
+  import: "S6",
+};
+
+/** Runs the CLI and returns the exit code. Never calls `process.exit` and never throws for user errors. */
+export async function main(argv: readonly string[], io: CliIo): Promise<number> {
+  const parsed = parseCommandLine(argv);
+
+  switch (parsed.kind) {
+    case "version":
+      io.stdout(`${VERSION}\n`);
+      return EXIT_OK;
+    case "help":
+      io.stdout(parsed.command ? commandHelp(parsed.command) : topLevelHelp());
+      return EXIT_OK;
+    case "usage-error":
+      if (argv.includes("--json")) {
+        io.stdout(`${JSON.stringify({ schema: 1, ok: false, error: { code: "E-USAGE", message: parsed.message } })}\n`);
+      }
+      io.stderr(`E-USAGE: ${parsed.message}\n${usageLine(parsed.command)}\nRun \`rulecast ${parsed.command ?? ""}${parsed.command ? " " : ""}--help\` for details.\n`);
+      return EXIT_ERROR;
+    case "run": {
+      const message = `\`rulecast ${parsed.command}\` is not implemented yet (planned for phase ${PHASES[parsed.command]}).`;
+      if (parsed.global.json) {
+        io.stdout(`${JSON.stringify({ schema: 1, ok: false, error: { code: "E-NOT-IMPLEMENTED", message } })}\n`);
+      }
+      io.stderr(`E-NOT-IMPLEMENTED: ${message}\n`);
+      return EXIT_ERROR;
+    }
+  }
+}
