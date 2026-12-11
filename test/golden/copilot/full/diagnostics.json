@@ -1,0 +1,26 @@
+[
+  {
+    "code": "W-RULE-DEGRADED",
+    "severity": "warning",
+    "origin": "rules/api/design.md"
+  },
+  {
+    "code": "W-RULE-UNSUPPORTED",
+    "severity": "warning",
+    "origin": "rules/manual-only.md"
+  },
+  {
+    "code": "W-SKILL-UNSUPPORTED",
+    "severity": "warning",
+    "origin": "skills/release-notes"
+  },
+  {
+    "code": "W-AGENT-UNSUPPORTED",
+    "severity": "warning",
+    "origin": "agents/reviewer.md"
+  },
+  {
+    "code": "I-STEALTH-INERT",
+    "severity": "info"
+  }
+]

@@ -98,7 +98,7 @@ test("a flag from another command is unknown here", async () => {
 });
 
 test("stubs print E-NOT-IMPLEMENTED and exit 2", async () => {
-  for (const c of COMMANDS.filter((x) => x !== "sync" && x !== "init")) {
+  for (const c of COMMANDS.filter((x) => x !== "sync" && x !== "init" && x !== "import")) {
     const r = await run(...minimal(c));
     assert.equal(r.code, 2, c);
     assert.equal(r.out, "");

@@ -3,6 +3,7 @@ import { parseCommandLine } from "./options.js";
 import type { CommandName } from "./options.js";
 import { VERSION } from "../version.js";
 import type { AdapterRegistry } from "../adapter.js";
+import { runImport } from "./import.js";
 import { runInit } from "./init.js";
 import { runSync } from "./sync.js";
 import { createDefaultRegistry } from "../adapters/index.js";
@@ -13,7 +14,7 @@ export interface CliIo {
   stderr: (text: string) => void;
   cwd: string;
   env: Record<string, string | undefined>;
-  /** Adapters available to `sync`. Default: the built-in registry (claude, cursor); tests inject fakes. */
+  /** Adapters available to `sync`. Default: the built-in registry (claude, cursor, agentsmd, copilot); tests inject fakes. */
   registry?: AdapterRegistry;
 }
 
@@ -25,7 +26,7 @@ const PHASES: Record<CommandName, string> = {
   sync: "S4" /* implemented */,
   check: "S5",
   init: "S3" /* implemented */,
-  import: "S6",
+  import: "S6" /* implemented */,
 };
 
 /** Runs the CLI and returns the exit code. Never calls `process.exit` and never throws for user errors. */
@@ -48,6 +49,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     case "run": {
       if (parsed.command === "sync") return runSync(parsed, { ...io, registry: io.registry ?? createDefaultRegistry() });
       if (parsed.command === "init") return runInit(parsed, io);
+      if (parsed.command === "import") return runImport(parsed, io);
       const message = `\`rulecast ${parsed.command}\` is not implemented yet (planned for phase ${PHASES[parsed.command]}).`;
       if (parsed.global.json) {
         io.stdout(`${JSON.stringify({ schema: 1, ok: false, error: { code: "E-NOT-IMPLEMENTED", message } })}\n`);

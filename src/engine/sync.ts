@@ -6,6 +6,7 @@ import type { Diagnostic } from "../diagnostics.js";
 import type { OnUnsupported, SourceModel } from "../source/model.js";
 import { compareCodePoints } from "../source/ids.js";
 import { VERSION } from "../version.js";
+import { applyBlock, BlockMarkersError, removeBlock } from "./block.js";
 import { ExcludeMarkersError, rewriteExclude } from "./exclude.js";
 import { atomicWrite, cleanTempFiles, isEmptyDir, mkdirTracked } from "./fsx.js";
 import { acquireLock, LockError } from "./lock.js";
@@ -125,7 +126,7 @@ const parentsOf = (path: string): string[] => {
 /** Every manifest path that a repo contributes to the shared exclude block. */
 function excludePaths(files: Record<string, ManifestEntry>, seedExclude: boolean): string[] {
   return Object.entries(files)
-    .filter(([, e]) => e.deleted !== true && (e.kind === "managed" || seedExclude))
+    .filter(([, e]) => e.deleted !== true && (e.kind === "managed" || (e.kind === "seed" && seedExclude)))
     .map(([p]) => p);
 }
 
@@ -159,6 +160,36 @@ async function readOptional(file: string): Promise<string | undefined> {
     return await readFile(file, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
+/**
+ * Applies one block entry: re-reads the file, splices the region (or removes it) and writes the whole file back.
+ * Everything outside the markers stays byte-identical. `failed` = the markers turned bad since planning.
+ */
+async function applyBlockEntry(root: string, e: PlanEntry, backup: (rel: string) => Promise<void>): Promise<"written" | "deleted" | "failed"> {
+  const abs = absolute(root, e.path);
+  const block = e.block as { id: string; body: string };
+  const before = await readOptional(abs);
+  try {
+    if (e.action === "prune") {
+      if (before === undefined) return "written";
+      const after = removeBlock(before, block.id);
+      if (e.backup) await backup(e.path);
+      if (after.trim() === "") {
+        await rm(abs, { force: true });
+        return "deleted";
+      }
+      await atomicWrite(abs, after);
+      return "written";
+    }
+    const after = applyBlock(before ?? "", block.id, block.body);
+    if (e.backup && before !== undefined) await backup(e.path);
+    await atomicWrite(abs, after);
+    return "written";
+  } catch (err) {
+    if (err instanceof BlockMarkersError) return "failed";
     throw err;
   }
 }
@@ -353,7 +384,7 @@ async function runLocked(
       if (e.action !== "create" && e.action !== "update") continue;
       const old = plan.resolved[e.removeFirst ?? e.path];
       if (e.removeFirst) delete files[e.removeFirst];
-      files[e.path] = { kind: e.kind, ...(old?.hash !== undefined ? { hash: old.hash } : {}), adapter: e.adapter, origin: e.origin, pendingHash: e.hash as string };
+      files[e.path] = { kind: e.kind, ...(old?.hash !== undefined ? { hash: old.hash } : {}), adapter: e.adapter, origin: e.origin, pendingHash: e.hash as string, ...(e.block ? { block: e.block.id } : {}) };
     }
     generation += 1;
     await writeManifest(newLoc, makeManifest(files, dirs, generation));
@@ -392,9 +423,19 @@ async function runLocked(
 
   // Prunes first, then creates/updates (design §5).
   for (const e of plan.entries.filter((x) => x.action === "prune")) {
-    if (e.backup) await backup(e.path);
-    await rm(absolute(repo.root, e.path), { force: true });
-    tick();
+    if (e.kind === "block") {
+      const gone = await applyBlockEntry(repo.root, e, backup);
+      if (gone === "failed") {
+        diagnostics.push({ code: "W-BLOCK-MARKERS", severity: "warning", message: `\`${e.path}\` changed during the run; its block was left untouched`, path: e.path, adapter: e.adapter });
+        continue;
+      }
+      tick();
+      if (gone !== "deleted") continue;
+    } else {
+      if (e.backup) await backup(e.path);
+      await rm(absolute(repo.root, e.path), { force: true });
+      tick();
+    }
     for (const parent of parentsOf(e.path)) {
       if (!dirs.has(parent)) break;
       if (!(await isEmptyDir(absolute(repo.root, parent)))) break;
@@ -404,6 +445,22 @@ async function runLocked(
   }
   for (const e of plan.entries.filter((x) => x.action === "create" || x.action === "update")) {
     const abs = absolute(repo.root, e.path);
+    if (e.kind === "block") {
+      for (const created of await mkdirTracked(dirname(abs), repo.root)) {
+        dirs.add(created.slice(repo.root.length).replace(/\\/g, "/").replace(/^\/+/, ""));
+      }
+      const res = await applyBlockEntry(repo.root, e, backup);
+      if (res === "failed") {
+        diagnostics.push({ code: "W-BLOCK-MARKERS", severity: "warning", message: `\`${e.path}\` changed during the run; its block was left untouched`, path: e.path, adapter: e.adapter });
+        const old = plan.resolved[e.path];
+        if (old) finalFiles[e.path] = old;
+        else delete finalFiles[e.path];
+        dropped.add(e.path);
+        continue;
+      }
+      tick();
+      continue;
+    }
     if (e.action === "create") {
       const exists = await lstat(abs).then(() => true, () => false);
       if (exists) {

@@ -1,6 +1,7 @@
 import { lstat, readFile } from "node:fs/promises";
 import type { Diagnostic } from "../diagnostics.js";
 import type { PlannedFile } from "../adapter.js";
+import { blockHash, BlockMarkersError, bodyHasMarker, canonicalBody, readBlock } from "./block.js";
 import { hashBytes, textToBytes } from "./hash.js";
 import type { EntryKind, Manifest, ManifestEntry } from "./manifest.js";
 import { absolute, assertContained, findPlanConflicts, foldKey, plannedPathProblem, UnsafePathError } from "./paths.js";
@@ -14,6 +15,10 @@ export type Action =
   | "skip-exists"
   | "skip-modified"
   | "skip-prune-modified"
+  /** A block file whose markers are damaged or were removed by the user: left untouched. */
+  | "skip-block"
+  /** A seed that is not created because it would hide a hand-written file (`PlannedFile.unlessExists`). */
+  | "skip-shadow"
   /** Manifest-only change: the entry is dropped (seed adopted/deleted/de-listed, pruned file already gone). */
   | "forget";
 
@@ -30,6 +35,8 @@ export interface PlanEntry {
   origin: string;
   /** Copy the current bytes to the backup dir before this action touches the file. */
   backup?: boolean;
+  /** `kind: "block"`: the block to write (create/update) or remove (prune; `body` is then empty). */
+  block?: { id: string; body: string };
   /** Case-only rename on a case-insensitive disk: delete this old path before writing (design §5). */
   removeFirst?: string;
 }
@@ -68,6 +75,34 @@ interface Disk {
 
 const CASE_INSENSITIVE = process.platform === "win32" || process.platform === "darwin";
 
+interface BlockState {
+  exists: boolean;
+  isFile: boolean;
+  /** LF-normalised text between the markers; `undefined` when the file has no markers. */
+  region?: string;
+  error?: BlockMarkersError;
+}
+
+async function readBlockState(root: string, rel: string, id: string): Promise<BlockState> {
+  const abs = absolute(root, rel);
+  let st;
+  try {
+    st = await lstat(abs);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { exists: false, isFile: false };
+    throw err;
+  }
+  if (!st.isFile()) return { exists: true, isFile: false };
+  try {
+    const region = readBlock(await readFile(abs, "utf8"), id);
+    return { exists: true, isFile: true, ...(region !== undefined ? { region } : {}) };
+  } catch (err) {
+    if (err instanceof BlockMarkersError) return { exists: true, isFile: true, error: err };
+    throw err;
+  }
+}
+
 async function readDisk(root: string, rel: string): Promise<Disk> {
   const abs = absolute(root, rel);
   let st;
@@ -92,9 +127,13 @@ export async function resolvePending(root: string, manifest: Manifest | undefine
   for (const [path, e] of Object.entries(manifest.files)) {
     const entry: ManifestEntry = { ...e };
     if (e.pendingHash !== undefined) {
-      const disk = await readDisk(root, path);
+      let diskHash: string | undefined;
+      if (e.kind === "block") {
+        const bs = await readBlockState(root, path, e.block as string);
+        diskHash = bs.region !== undefined ? blockHash(bs.region) : undefined;
+      } else diskHash = (await readDisk(root, path)).hash;
       delete entry.pendingHash;
-      if (disk.exists && disk.hash === e.pendingHash) entry.hash = e.pendingHash;
+      if (diskHash !== undefined && diskHash === e.pendingHash) entry.hash = e.pendingHash;
       else if (entry.hash === undefined) {
         // A create that never landed (file missing) or that a foreign file now occupies: the entry is void.
         continue;
@@ -120,8 +159,12 @@ export async function buildPlan(input: PlanInput): Promise<Plan> {
       errors.push({ code: "E-UNSAFE-PATH", severity: "error", message: `planned path \`${f.path}\` ${problem}`, path: f.path, origin: f.origin, adapter: input.adapterOf.get(f.path) ?? "" });
       continue;
     }
-    if (f.ownership === "block") {
-      errors.push({ code: "E-OWNERSHIP-UNSUPPORTED", severity: "error", message: `block ownership is not implemented yet (\`${f.path}\`)`, path: f.path, origin: f.origin });
+    if (f.ownership === "block" && (typeof f.content !== "string" || !f.block || !/^[a-z][a-z0-9-]*$/.test(f.block.id))) {
+      errors.push({ code: "E-BLOCK-INVALID", severity: "error", message: `block file \`${f.path}\` needs text content and a block id like \`rulecast\``, path: f.path, origin: f.origin, adapter: input.adapterOf.get(f.path) ?? "" });
+      continue;
+    }
+    if (f.ownership === "block" && bodyHasMarker(f.content as string, (f.block as { id: string }).id)) {
+      errors.push({ code: "E-BLOCK-INVALID", severity: "error", message: `block content for \`${f.path}\` contains a \`<!-- ${(f.block as { id: string }).id}:begin|end -->\` marker line of its own`, path: f.path, origin: f.origin, adapter: input.adapterOf.get(f.path) ?? "" });
       continue;
     }
     planned.set(f.path, f);
@@ -183,20 +226,101 @@ export async function buildPlan(input: PlanInput): Promise<Plan> {
     if (st?.isDirectory() && !Object.keys(resolved).some((k) => k.startsWith(`${dir}/`))) collidedSkillDirs.add(dir);
   }
 
+  /** First of `paths` that is a hand-written file: present on disk and not a seed/managed file of ours. */
+  const findShadow = async (paths: readonly string[]): Promise<string | undefined> => {
+    for (const p of paths) {
+      const st = await lstat(absolute(root, p)).catch(() => undefined);
+      if (!st?.isFile()) continue;
+      const own = resolved[p];
+      if (own && own.kind !== "block" && own.deleted !== true) continue;
+      return p;
+    }
+    return undefined;
+  };
+
+  type Base = { path: string; adapter: string; kind: EntryKind; origin: string };
+  const planBlock = async (f: PlannedFile, base: Base, entry: ManifestEntry | undefined): Promise<void> => {
+    const { path, adapter } = base;
+    const id = (f.block as { id: string }).id;
+    const body = canonicalBody(f.content as string);
+    const hash = blockHash(body);
+    const block = { id, body };
+    const mk = (h: string): ManifestEntry => ({ kind: "block", hash: h, adapter, origin: f.origin, block: id });
+    const prior = entry?.kind === "block" && entry.block === id ? entry : undefined;
+    const keep = () => {
+      if (prior) next[path] = { ...prior };
+    };
+    const st = await readBlockState(root, path, id);
+    if (!st.exists) {
+      entries.push({ ...base, action: "create", reason: prior ? "file missing locally; restored" : "file missing", hash, block });
+      next[path] = mk(hash);
+      return;
+    }
+    if (!st.isFile) {
+      entries.push({ ...base, action: "skip-collision", reason: "a directory occupies the path" });
+      diagnostics.push({ code: "W-COLLISION", severity: "warning", message: `\`${path}\` is a directory; left untouched`, path, adapter });
+      return;
+    }
+    if (st.error) {
+      entries.push({ ...base, action: "skip-block", reason: st.error.message });
+      diagnostics.push({ code: "W-BLOCK-MARKERS", severity: "warning", message: `\`${path}\`: ${st.error.message}; the file was left untouched`, path, adapter, hint: `fix or remove the \`<!-- ${id}:begin -->\` / \`<!-- ${id}:end -->\` lines by hand` });
+      keep();
+      return;
+    }
+    if (st.region === undefined) {
+      if (prior && !flags.overwriteModified) {
+        entries.push({ ...base, action: "skip-block", reason: "the block markers were removed locally" });
+        diagnostics.push({ code: "W-BLOCK-REMOVED", severity: "warning", message: `\`${path}\`: the \`${id}\` block markers were removed; the block was not re-inserted`, path, adapter, hint: "run with --overwrite-modified to insert the block again" });
+        keep();
+        return;
+      }
+      if (entry?.kind === "seed" && entry.deleted !== true && !flags.overwriteModified) {
+        entries.push({ ...base, action: "skip-block", reason: "the file was created from a seed; it is not turned into a block" });
+        diagnostics.push({ code: "W-BLOCK-AFTER-SEED", severity: "warning", message: `\`${path}\` was created as a seed (it already holds the generated text); the block was not appended`, path, adapter, hint: "delete the file and sync again, or run with --overwrite-modified to append the block anyway" });
+        next[path] = { ...entry };
+        return;
+      }
+      entries.push({ ...base, action: "create", reason: "block appended to the existing file", hash, block });
+      next[path] = mk(hash);
+      return;
+    }
+    const current = blockHash(st.region);
+    if (current === hash) {
+      entries.push({ ...base, action: "unchanged", reason: prior ? "up to date" : "block already matches the source", hash, block });
+      next[path] = mk(hash);
+    } else if (prior && current === prior.hash) {
+      entries.push({ ...base, action: "update", reason: "source changed", hash, block });
+      next[path] = mk(hash);
+    } else if (flags.overwriteModified || (!prior && flags.rebuildManifest)) {
+      entries.push({ ...base, action: "update", reason: "block modified locally; overwritten", hash, block, backup: true });
+      next[path] = mk(hash);
+      diagnostics.push({ code: "W-OVERWROTE-MODIFIED", severity: "warning", message: `\`${path}\`: the block had local changes; the old file was backed up`, path, adapter });
+    } else {
+      entries.push({ ...base, action: "skip-modified", reason: prior ? "block modified locally" : "a block with this id exists and is not tracked" });
+      diagnostics.push({ code: "W-MODIFIED-SKIPPED", severity: "warning", message: `\`${path}\`: the \`${id}\` block was modified locally; kept as is`, path, adapter, hint: "run with --overwrite-modified to back the file up and replace the block" });
+      keep();
+    }
+  };
+
   // 4. Per planned file.
   for (const path of [...planned.keys()].sort()) {
     const f = planned.get(path) as PlannedFile;
     const adapter = input.adapterOf.get(path) ?? "";
     const bytes = typeof f.content === "string" ? textToBytes(f.content) : f.content;
     const hash = hashBytes(path, bytes);
-    const kind: EntryKind = f.ownership === "seed" ? "seed" : "managed";
+    const kind: EntryKind = f.ownership === "seed" ? "seed" : f.ownership === "block" ? "block" : "managed";
     const base = { path, adapter, kind, origin: f.origin };
     const mkEntry = (h: string): ManifestEntry => ({ kind, hash: h, adapter, origin: f.origin });
     const key = keyFor.get(path);
     const entry = key !== undefined ? resolved[key] : undefined;
-    const disk = await readDisk(root, path);
-
+    let shadowed: string | undefined;
+    if (kind === "seed" && entry === undefined && f.unlessExists) shadowed = await findShadow(f.unlessExists);
     const skillDir = SKILL_DIR.exec(path)?.[1];
+    if (kind === "block") {
+      await planBlock(f, base, entry);
+      continue;
+    }
+    const disk = await readDisk(root, path);
     if (kind === "managed" && skillDir !== undefined && collidedSkillDirs.has(skillDir)) {
       entries.push({ ...base, action: "skip-collision", reason: `skill directory \`${skillDir}\` exists and is not managed by rulecast` });
       diagnostics.push({ code: "W-COLLISION", severity: "warning", message: `\`${skillDir}/\` already exists and is not managed; the whole skill was skipped`, path, adapter, hint: "rename or remove the directory, or rename the skill in the source" });
@@ -228,6 +352,9 @@ export async function buildPlan(input: PlanInput): Promise<Plan> {
         }
       } else if (disk.exists) {
         entries.push({ ...base, action: "skip-exists", reason: "file exists and is not ours" });
+      } else if (shadowed !== undefined) {
+        entries.push({ ...base, action: "skip-shadow", reason: `\`${shadowed}\` exists and is hand-written; this file would hide it` });
+        diagnostics.push({ code: "I-SEED-SHADOW", severity: "info", message: `\`${path}\` was not created: it would hide the hand-written \`${shadowed}\` from tools that read only one of them`, path, adapter });
       } else {
         entries.push({ ...base, action: "create", reason: "seed file missing", bytes, hash });
         next[path] = mkEntry(hash);
@@ -296,6 +423,30 @@ export async function buildPlan(input: PlanInput): Promise<Plan> {
     const base = { path, adapter, kind: entry.kind, origin: entry.origin };
     if (entry.kind === "seed") {
       entries.push({ ...base, action: "forget", reason: "seed is no longer planned; de-listed, file kept" });
+      continue;
+    }
+    if (entry.kind === "block") {
+      const id = entry.block as string;
+      const st = await readBlockState(root, path, id);
+      if (!st.exists || !st.isFile) {
+        entries.push({ ...base, action: "forget", reason: "already gone" });
+      } else if (st.error) {
+        entries.push({ ...base, action: "skip-block", reason: st.error.message });
+        diagnostics.push({ code: "W-BLOCK-MARKERS", severity: "warning", message: `\`${path}\`: ${st.error.message}; the stale block was not removed`, path, adapter });
+      } else if (st.region === undefined) {
+        entries.push({ ...base, action: "forget", reason: "block markers already gone" });
+      } else if (flags.noPrune) {
+        next[path] = entry;
+        diagnostics.push({ code: "W-ORPHAN", severity: "warning", message: `the \`${id}\` block in \`${path}\` is no longer produced by the source (kept: --no-prune)`, path, adapter });
+      } else if (blockHash(st.region) === entry.hash) {
+        entries.push({ ...base, action: "prune", reason: "no longer produced by the source", block: { id, body: "" } });
+      } else if (flags.force) {
+        entries.push({ ...base, action: "prune", reason: "modified, removed by --force", block: { id, body: "" }, backup: true });
+        diagnostics.push({ code: "W-OVERWROTE-MODIFIED", severity: "warning", message: `the \`${id}\` block in \`${path}\` had local changes; removed by --force after backup`, path, adapter });
+      } else {
+        entries.push({ ...base, action: "skip-prune-modified", reason: "block modified locally; now yours" });
+        diagnostics.push({ code: "W-PRUNE-MODIFIED", severity: "warning", message: `the \`${id}\` block in \`${path}\` is no longer produced by the source but was modified locally; kept and removed from the manifest`, path, adapter, hint: "delete it yourself, or run with --force" });
+      }
       continue;
     }
     const disk = await readDisk(root, path);

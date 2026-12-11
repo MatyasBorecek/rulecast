@@ -84,6 +84,8 @@ function plan(model: SourceModel, options: AdapterOptions): AdapterResult {
     ownership: "seed",
     origin: seed !== undefined ? `seed/${CLAUDE_LAYOUT.seed}` : "(generated)",
     excludeFromGit: false,
+    // Claude Code reads AGENTS.md only when there is no CLAUDE.md: a generated stub must not hide a hand-written one.
+    ...(seed === undefined ? { unlessExists: ["AGENTS.md"] } : {}),
   });
 
   if (diagnostics.some((d) => d.severity === "error")) return { files: [], diagnostics };

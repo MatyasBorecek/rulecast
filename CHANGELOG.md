@@ -19,6 +19,23 @@ All notable changes are listed here. The format follows Keep a Changelog; versio
 - `--json` of `sync` gains `repos[].reason` and a top-level `diagnostics` array (additive).
 - npm sources use the public registry explicitly (design 9.3).
 
+## Unreleased (0.4.0)
+
+### Added
+
+- AGENTS.md adapter (seed-once, or an opt-in managed block with `adapters.agentsmd.mode: "block"` in commit mode).
+- Copilot adapter: `.github/instructions/<ns>/<id>.instructions.md` with `applyTo`, seed stub, custom agents behind
+  `agents: true`. Copilot skills are unverified and skipped.
+- `block` ownership class: a managed region between `<!-- rulecast:begin -->` / `<!-- rulecast:end -->` inside a user
+  file; user text outside (and CRLF) is preserved byte for byte; damaged markers skip the file with a warning.
+- `rulecast import <repo> --to <dir>`: reads `.claude/`, `.cursor/rules`, `.github/instructions`, AGENTS.md and
+  `copilot-instructions.md` into a source folder, dedupes identical rules, never writes into the repo.
+
+### Changed
+
+- **Manifest (additive):** entries may have `kind: "block"`; an older rulecast cannot read such a manifest.
+- A generated `CLAUDE.md` stub is no longer created next to a hand-written `AGENTS.md`.
+
 ## 0.1.0
 
 First usable release: cast one rule source into Claude Code and Cursor layouts.

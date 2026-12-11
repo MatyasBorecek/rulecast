@@ -4,7 +4,8 @@ An adapter turns the in-memory source model into the files one AI tool wants. It
 never touches the file system, the clock or the environment. Everything that needs I/O (ownership, hashing,
 writing, pruning, `.git/info/exclude`, the manifest) belongs to the engine. The contract is frozen in
 `docs/design.md` §8.1; this page is the practical guide. The reference implementations are
-`src/adapters/claude.ts` and `src/adapters/cursor.ts`.
+`src/adapters/claude.ts` and `src/adapters/cursor.ts`; `agentsmd.ts` and `copilot.ts` are worked examples of the
+`block` class and of capability mapping (see the end of this page).
 
 ## The interface
 
@@ -33,7 +34,7 @@ const myAdapter: Adapter = {
 | `options` | the raw `adapters.<id>` object from the config (adapter-specific knobs such as `requestable: "skip"`) |
 
 Each `PlannedFile` has a POSIX repo-relative `path`, `content` (string = written as LF, `Uint8Array` = written
-untouched), `ownership` (`managed` | `seed`; `block` is reserved for S6), `origin` (the source file it came from)
+untouched), `ownership` (`managed` | `seed` | `block`), `origin` (the source file it came from)
 and `excludeFromGit` (a hint).
 
 ## Rules every adapter must follow
@@ -92,3 +93,33 @@ uses. Tests inject their own registry through `CliIo.registry` (`test/helpers/en
 2. Add a `<ID>_LAYOUT` constant and `plan()` in `src/adapters/<id>.ts`.
 3. Add the id to `KNOWN_ADAPTER_IDS` (`src/source/model.ts`) if it is new.
 4. Register it, add golden tests, update design §6.2/§6.3 and the changelog.
+
+## Worked examples (S6)
+
+### AGENTS.md: one shared file, three ownership choices
+
+`src/adapters/agentsmd.ts` folds every `always`, `scoped` and `requestable` rule into one document, because AGENTS.md has
+no rule files and no scoping. What the tool cannot express is degraded, not dropped silently: a scoped rule gets an
+`Applies to:` line (`I-RULE-DEGRADED`), a requestable one is included under its description (`W-RULE-DEGRADED`), a
+`manual` rule, skills and agents are skipped with a warning. The ownership class is the adapter's decision:
+
+- default `seed`: the file is created once and then the repo's;
+- `adapters.agentsmd.mode: "block"` in commit mode: `ownership: "block", block: { id: "rulecast" }`. The content is the body
+  of the region only. The engine inserts or replaces the region between the markers and never touches other bytes
+  (design §5). Return `excludeFromGit: false`: the file is the user's;
+- the same option in stealth mode returns a seed and an `I-AGENTSMD-BLOCK-DEGRADED` info (a tracked file must not be
+  edited by a mode that promises a clean `git status`).
+
+### Copilot: path-scoped instructions
+
+`src/adapters/copilot.ts` maps one rule to one `.github/instructions/<ns>/<id>.instructions.md`. `applyTo` is the comma
+join of the globs (`applyToOf`); `always` and `requestable` rules use `"**"` (requestable with `W-RULE-DEGRADED`, or
+dropped with `requestable: "skip"`). Custom agents are off by default: with `agents: true` Claude-format agents are copied
+verbatim to `.github/agents/<ns>--<name>.agent.md` with `I-COPILOT-AGENTS-UNVERIFIED`. In stealth mode it adds
+`I-STEALTH-INERT`, because Copilot's cloud features read only pushed files.
+
+### Avoiding a clash with another adapter's seed
+
+An adapter cannot see the repo, so it cannot know a hand-written `AGENTS.md` exists. The Claude adapter instead marks its
+generated `CLAUDE.md` stub with `unlessExists: ["AGENTS.md"]`; the engine decides at plan time (`skip-shadow`).
+Use the same field whenever your seed would hide another file from its tool.

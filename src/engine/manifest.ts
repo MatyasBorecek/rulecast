@@ -7,7 +7,7 @@ import { compareCodePoints } from "../source/ids.js";
 
 export const MANIFEST_SCHEMA = 1;
 
-export type EntryKind = "managed" | "seed";
+export type EntryKind = "managed" | "seed" | "block";
 
 export interface ManifestEntry {
   kind: EntryKind;
@@ -18,6 +18,8 @@ export interface ManifestEntry {
   pendingHash?: string;
   /** Seed tombstone: the user deleted the seed; it is not recreated (design §5). */
   deleted?: boolean;
+  /** `kind: "block"` only: the block id whose markers delimit the managed region; `hash` covers just that region. */
+  block?: string;
 }
 
 export interface Manifest {
@@ -65,9 +67,10 @@ export function parseManifest(text: string, where: string): Manifest {
   for (const [path, e] of Object.entries(raw["files"])) {
     const problem = plannedPathProblem(path);
     if (problem) throw corrupt(`entry \`${path}\` ${problem}`);
-    if (!isObj(e) || (e["kind"] !== "managed" && e["kind"] !== "seed")) throw corrupt(`entry \`${path}\` has a bad kind`);
+    if (!isObj(e) || (e["kind"] !== "managed" && e["kind"] !== "seed" && e["kind"] !== "block")) throw corrupt(`entry \`${path}\` has a bad kind`);
     if (e["hash"] !== undefined && typeof e["hash"] !== "string") throw corrupt(`entry \`${path}\` has a bad hash`);
     if (e["pendingHash"] !== undefined && typeof e["pendingHash"] !== "string") throw corrupt(`entry \`${path}\` has a bad pendingHash`);
+    if (e["kind"] === "block" && (typeof e["block"] !== "string" || !/^[a-z][a-z0-9-]*$/.test(e["block"]))) throw corrupt(`entry \`${path}\` has a bad block id`);
     files[path] = {
       kind: e["kind"],
       ...(e["hash"] !== undefined ? { hash: e["hash"] as string } : {}),
@@ -75,6 +78,7 @@ export function parseManifest(text: string, where: string): Manifest {
       origin: typeof e["origin"] === "string" ? e["origin"] : "",
       ...(e["pendingHash"] !== undefined ? { pendingHash: e["pendingHash"] as string } : {}),
       ...(e["deleted"] === true ? { deleted: true } : {}),
+      ...(e["kind"] === "block" ? { block: e["block"] as string } : {}),
     };
   }
   const dirs: string[] = [];
@@ -117,6 +121,7 @@ export function serializeManifest(m: Manifest): string {
       origin: e.origin,
       ...(e.pendingHash !== undefined ? { pendingHash: e.pendingHash } : {}),
       ...(e.deleted === true ? { deleted: true } : {}),
+      ...(e.block !== undefined ? { block: e.block } : {}),
     };
   }
   const out = {

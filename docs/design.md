@@ -212,8 +212,7 @@ globs; `alwaysApply` must be boolean; body may be empty only for `manual`. Dupli
 
 ## 5. Ownership model [frozen]
 
-Every path rulecast plans to write is `managed` or `seed` (declared by the adapter per planned file; `block` is
-reserved for S6, see below). **`owned` is not declared by anyone: it is the derived state of every path that is neither
+Every path rulecast plans to write is `managed` or `seed` (declared by the adapter per planned file) or `block`. **`owned` is not declared by anyone: it is the derived state of every path that is neither
 planned nor in the manifest.**
 
 | Class | Meaning | Create | Overwrite | Prune |
@@ -221,7 +220,18 @@ planned nor in the manifest.**
 | **owned** (derived) | Anything not in the manifest and not planned. e.g. hand-written `.claude/rules/team.md`, `.cursor/rules/foo.mdc` | never | **never** | never |
 | **seed** | Starter file that the repo should own afterwards (`CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`) | only if the path does not exist | only while unmodified and in the manifest (source seed changed → `update`) | never deleted; de-listed (see lifecycle) |
 | **managed** | Inside rulecast's namespace (§6) | yes | yes if disk == manifest hash; a locally modified file is **kept** (`skip-modified`) unless `--overwrite-modified` | yes, if listed in manifest and unmodified |
-| **block** *(opt-in, S6; unspecified until then)* | A marked region inside a user file (AGENTS.md `block` mode, §6.4). Will need manifest `kind: "block"` with a region hash and begin/end markers per `block.id` | only in commit mode | only inside the markers | removes the region only |
+| **block** *(opt-in, S6)* | A marked region inside a user file (AGENTS.md `block` mode, §6.4); manifest `kind: "block"` with the hash of the region and `block: <id>` | only in commit mode; appended after a blank line when the file has no markers, the file is created when missing | only the text between the markers, never a byte outside; the region is replaced only while it equals the manifest hash (`--overwrite-modified` backs it up first) | removes the region (and the blank line before it) only; the rest of the file stays |
+
+**Block rules (S6).** A marker is a whole line, `<!-- <id>:begin -->` / `<!-- <id>:end -->` (default id `rulecast`), compared after
+removing the line ending and trailing blanks; an indented marker is user text (marker lines inside fenced code blocks are *not* recognised: do not put them there). A BOM before a first-line marker is ignored. The region is
+hashed as LF-normalised text, so CRLF never counts as an edit, and writes use the file's own line ending (the first one
+found). Damaged markers (a lone begin or end, duplicates, end before begin) are never repaired: that file is skipped with
+`W-BLOCK-MARKERS` and left byte-identical, the rest of the repo is processed. If the manifest knows the block but the
+markers are gone, the user removed it on purpose: `W-BLOCK-REMOVED`, not re-inserted; the entry stays and the warning repeats on every sync until the block is restored by hand or `--overwrite-modified` appends it again. A region edited by
+hand is kept (`W-MODIFIED-SKIPPED`) unless `--overwrite-modified`. A block file is never added to `.git/info/exclude`
+(the file is the user's and tracked). The engine action is `skip-block` for every refusal above. An unplannable block
+(`E-BLOCK-INVALID`) is an adapter bug. A block body that contains a marker line of its own is refused (`E-BLOCK-INVALID`), because it would corrupt the pair. Switching an AGENTS.md that rulecast created as a `seed` to `block` mode does not append a second copy: `W-BLOCK-AFTER-SEED`, file untouched (`--overwrite-modified` appends anyway). Known edge: switching from `block` (commit) to `seed` (stealth) de-lists the
+entry and leaves the old region in the file.
 
 Decision procedure per planned file (engine, §8.2). **Step 0, directory pre-pass (skills):** a skill is owned or
 managed *as a unit*. If `.claude/skills/<name>/` exists and **none** of its files is in the manifest, the whole
@@ -298,9 +308,12 @@ Hard safety rules (engine, tested):
 | Claude Code `CLAUDE.md` at root or `.claude/CLAUDE.md`, `@path` imports (max 4 hops), `CLAUDE.local.md` is not auto-ignored | Confirmed |
 | Claude Code reads `AGENTS.md` | **Confirmed (S3, Claude Code docs)**: only as a fallback, when no `CLAUDE.md`, `CLAUDE.local.md` or `.claude/CLAUDE.md` exists. Because rulecast seeds a `CLAUDE.md`, the seed `@AGENTS.md`-imports it when the `agentsmd` adapter is enabled (imports work, max 4 hops) |
 | Tools read git-excluded files (stealth mode) | **Unverified per tool** (S3: the Claude Code docs do not say; the working tree is read directly, so it very likely works): local editors/CLIs normally read the working tree regardless of git ignore, but indexing features (Cursor) may honour ignore rules, and Copilot cloud agent / code review run on the *pushed* repo, which never contains stealth files. Checklist item in §15; diagnostic `I-STEALTH-INERT` is emitted for Copilot in stealth mode |
-| Copilot: `.github/copilot-instructions.md`; `.github/instructions/**/NAME.instructions.md` (subdirs allowed) with `applyTo` (comma separated globs) and optional `excludeAgent`; reads `AGENTS.md` (nearest wins). Path-specific files only apply to cloud agent and code review on GitHub.com | Confirmed (GitHub docs) |
-| Copilot custom agents `.github/agents/*.agent.md`, skills `.github/skills/` | **Unconfirmed** officially; ruler's README lists both. Gate behind adapter capability flags, verify in S3/S6 |
-| AGENTS.md: plain Markdown, nearest file wins | Confirmed (agents.md) |
+| Copilot: `.github/copilot-instructions.md` (repo-wide); `.github/instructions/**/NAME.instructions.md` (subdirs allowed) with `applyTo` (comma separated globs) and optional `excludeAgent` (`code-review` or `cloud-agent`); both kinds apply together | **Confirmed in S6** (docs.github.com, read 2026-12-11, no cross-host redirect) |
+| Copilot also reads `AGENTS.md` (nearest wins), or a root `CLAUDE.md` / `GEMINI.md`, in the cloud agent, code review and CLI; VS Code Chat reads only `AGENTS.md`. Code review reads from the PR head branch, so stealth files never reach it | **Confirmed in S6** |
+| Copilot custom agents `.github/agents/NAME.agent.md` (frontmatter `description` required, `name`, `target`, `tools`, `model` optional; prompt body max 30,000 chars) | **Confirmed in S6** (GitHub docs). Subfolder support was not stated, so the adapter uses a flat `<ns>--<name>.agent.md`, behind the `agents` flag because the body format is Copilot's own and rulecast copies Claude agents verbatim |
+| Copilot agent skills `.github/skills/` | **Unverified** (not found in the official docs in S6): skipped with `W-SKILL-UNSUPPORTED` |
+| Copilot reads `.claude/` paths | **Not verified**; nothing relies on it |
+| AGENTS.md: plain Markdown, no frontmatter, repo root, nested files allowed, nearest wins | Confirmed (agents.md, re-read in S6) |
 | Cursor: `.cursor/rules/*.mdc` with `description`, `globs`, `alwaysApply`; four rule types as in §4; subfolders; `.cursor/agents/`; reads `AGENTS.md` | **Still unverified after S3**: the cursor.com docs again answered with a redirect to a foreign host and were not followed. Only secondary sources were seen: `.mdc` with `description`/`globs`/`alwaysApply`, four rule types, plain `.md` without frontmatter ignored, reports that a `RULE.md`-folder format does not work. Subfolders, `.cursor/agents/`, skills, `AGENTS.md` reading and `globs` as string vs list are **not confirmed**, so the adapter ships the safe flat layout and emits agents behind an *unverified* flag. The maintainer must check with an installed Cursor (§15) |
 
 Because several facts are unverified, each adapter exposes its layout as **data** (`namespace` strategy, capability
@@ -316,7 +329,7 @@ golden-file update.
 | **claude** | `.claude/rules/<ns>/<id>.md` | `.claude/skills/<name>/…` (flat, see below) | `.claude/agents/<ns>/<name>.md` | `.rulecast/docs/…` | `CLAUDE.md` |
 | **cursor** | **default (unverified layout): `.cursor/rules/<ns>--<flat id>.mdc`**, flat id = id with `/` replaced by `--` (`style/naming` → `rulecast--style--naming.mdc`); `E-PLAN-DUPLICATE` is checked *after* flattening. Folder layout `.cursor/rules/<ns>/<id>.mdc` becomes the default only once S3 verifies it | skip + warning (no confirmed skills concept) | `.cursor/agents/<ns>/<name>.md` *(capability flag, unverified)* | shared | none (Cursor reads AGENTS.md; no own seed) |
 | **agentsmd** | one `AGENTS.md` (§6.4) | skip + warning | skip + warning | shared | `AGENTS.md` |
-| **copilot** | `.github/instructions/<ns>/<id>.instructions.md`; `alwaysApply` rules go to the same folder with `applyTo: "**"` | skip + warning *(capability flag; `.github/skills/` unverified)* | `.github/agents/<ns>/<name>.agent.md` *(flag, unverified)* | shared | `.github/copilot-instructions.md` |
+| **copilot** | `.github/instructions/<ns>/<id>.instructions.md`; `alwaysApply` rules go to the same folder with `applyTo: "**"` | skip + warning (`.github/skills/` unverified) | `.github/agents/<ns>--<name>.agent.md` *(flag `agents: true`; flat because subfolders are not documented)* | shared | `.github/copilot-instructions.md` |
 
 Namespacing exceptions (tools whose loader is flat):
 
@@ -343,8 +356,8 @@ folder stays visible in `git status` and committable; the "owned files are visib
 | rule `scoped` | rule file, `paths: [globs]` | `.mdc` `globs:` | **degraded**: included in AGENTS.md under a heading "Applies to: <globs>" (AGENTS.md has no scoping) + info | instructions file `applyTo: "<globs joined by ,>"` |
 | rule `requestable` | **degraded**: no equivalent; emitted as always-loaded rule + warning `W-RULE-DEGRADED` (config `adapters.claude.requestable: "skip"` to drop; this raises context cost, so teams may prefer `skip`) | `.mdc` with `description` only | **degraded**: included, with its description as heading | **degraded**: `applyTo: "**"` + warning (config `skip`) |
 | rule `manual` | skip + warning (`W-RULE-UNSUPPORTED`) | `.mdc` with no fields | skip + warning | skip + warning |
-| skill | native | skip + warning `W-SKILL-UNSUPPORTED` | skip + warning | skip + warning (flag may enable `.github/skills/`) |
-| agent | native | native *(flag)* | skip + warning | native *(flag)* |
+| skill | native | skip + warning `W-SKILL-UNSUPPORTED` | skip + warning | skip + warning |
+| agent | native | native *(flag)* | skip + warning `W-AGENT-UNSUPPORTED` | skip + `W-AGENT-UNSUPPORTED` unless `agents: true` (verbatim copy + `I-COPILOT-AGENTS-UNVERIFIED`) |
 | docs | `.rulecast/docs/` | same | same | same |
 
 Policy: **skip + warning**, never silently drop and never fail by default. Config `onUnsupported: "warn" | "error" |
@@ -353,7 +366,7 @@ diagnostic per (feature, item, adapter) so output stays greppable. A rule or ski
 exclude the adapter produces **no** warning (that is intent, not loss). Simulating unsupported features (skills as
 rules) is a deliberate non-goal.
 
-### 6.4 The AGENTS.md adapter (decision for S6)
+### 6.4 The AGENTS.md adapter (S6, implemented)
 
 - Default: **seed-once** `AGENTS.md` at the repo root. Body = `seed/AGENTS.md` if the source has one, else a generated
   document built from `always`/`scoped`/`requestable` rules (inlined, deterministic order, each under `## <id>`).
@@ -362,8 +375,18 @@ rules) is a deliberate non-goal.
 - Opt-in `agentsmd.mode: "block"`: manage a marked region
   `<!-- rulecast:begin -->` … `<!-- rulecast:end -->` inside `AGENTS.md`, creating the file if missing (set via
   `adapters.agentsmd.mode`). Because this
-  edits a file git may track, it is **only allowed in commit mode**; in stealth mode it silently degrades to `seed`
-  with an info diagnostic.
+  edits a file git may track, it is **only allowed in commit mode**; in stealth mode it degrades to `seed`
+  with the info diagnostic `I-AGENTSMD-BLOCK-DEGRADED`. The block carries the generated sections (or `seed/AGENTS.md`);
+  ownership rules are in §5.
+- Generated sections: `always` → `## <id>`; `scoped` → `## <id>` + a line ``Applies to: `glob` `` (info
+  `I-RULE-DEGRADED`); `requestable` → `## <description>` (warning `W-RULE-DEGRADED`); `manual` → skipped
+  (`W-RULE-UNSUPPORTED`).
+- **Seed shadowing (S3 open item, fixed in S6).** Claude Code reads `AGENTS.md` only when no `CLAUDE.md` exists, so a
+  generated `CLAUDE.md` stub would hide a hand-written `AGENTS.md`. The Claude adapter marks its *generated* stub with
+  `PlannedFile.unlessExists: ["AGENTS.md"]` (§8.1); the engine then does not create it while a hand-written `AGENTS.md`
+  exists (`skip-shadow`, info `I-SEED-SHADOW`). An `AGENTS.md` that rulecast itself created (it has a manifest entry)
+  is not hand-written, and a stub that already exists follows the normal seed lifecycle. A `seed/CLAUDE.md` from the
+  source is the user's explicit choice and is never suppressed.
 - Nested AGENTS.md per directory is out of scope.
 
 ### 6.5 Seed content defaults
@@ -374,7 +397,8 @@ If `seed/<file>` does not exist in the source, adapters generate:
   and a `@AGENTS.md` import only when `agentsmd` is in `AdapterOptions.enabledAdapters` (adapters stay pure: the decision uses the
   config, never the disk). The seed is create-once, so a later change of the adapter set is not reflected in an
   adopted seed.
-- `.github/copilot-instructions.md`: a one-paragraph stub pointing at `.github/instructions/<ns>/`.
+- `.github/copilot-instructions.md`: a one-paragraph stub pointing at `.github/instructions/<ns>/`. In stealth mode the
+  adapter adds the info diagnostic `I-STEALTH-INERT` (GitHub-side features only see pushed files).
 
 Seed bodies are deterministic text; golden-tested.
 
@@ -491,6 +515,8 @@ other is deleted after the run; equal generations → `E-MANIFEST-AMBIGUOUS`. Co
 ---
 
 ## 8. Adapter interface [frozen]
+
+> S6 additions (additive): `PlannedFile.ownership` may be `"block"` with `block: { id }`; `PlannedFile.unlessExists?: string[]` (seeds only, §6.4).
 
 ### 8.1 Contract
 
@@ -846,11 +872,26 @@ Dedupe: rules are equivalent when their canonical tuple (kind, sorted globs, des
 LF, trailing space collapsed) is equal; those merge into one id. Same normalised body but different kind/globs is
 flagged `W-IMPORT-CONFLICT` and the **stricter** wins, where strictness orders `scoped (globs)` > `requestable` >
 `manual` > `always` (the narrowest activation is kept, so import never widens what a rule applies to). Source
-frontmatter keys with no equivalent in the model are dropped with `W-IMPORT-DROPPED-FIELD`. Id collisions with different content → numeric suffix + warning. Files
+frontmatter keys with no equivalent in the model are dropped with `W-IMPORT-DROPPED-FIELD`. Id collisions with different content → numeric suffix + warning `W-IMPORT-ID-COLLISION`. Files
 inside the rulecast namespace or listed in a manifest are skipped (they are outputs). `import` **never modifies or
 deletes** the repo's files and never writes inside the repo unless `--to` points there. `--dry-run` lists what
 would be written. Round-trip property (tested in S6): `import` then `sync` of the result into a clean repo yields
 equivalent tool-visible rules.
+
+**As implemented (S6).** `--to` may be missing, empty or an existing source (it must load, else `E-SRC-INVALID`);
+files are written with exclusive-create, so nothing that exists is ever overwritten (`W-IMPORT-EXISTS`). A new or empty
+`--to` gets a `rulecast.source.json` listing the adapters whose files were found. Import is idempotent against an
+existing source: a rule whose tuple is already there, an existing skill name and a byte-identical agent are skipped
+(`I-IMPORT-DEDUPED`). Cursor `.mdc` and Claude/Copilot files are read as: Claude `paths` / Cursor `globs` / Copilot
+`applyTo` (split on commas outside braces; empty, `**`, `**/*` and `*` mean always) → `globs`; Cursor `alwaysApply` /
+`description` decide the kind; `excludeAgent` and other unknown keys are dropped (`W-IMPORT-DROPPED-FIELD`). Ids come
+from the path and are sanitised (`W-IMPORT-ID-ADJUSTED`). A rulecast block inside `AGENTS.md` is stripped from the
+imported seed (`I-IMPORT-BLOCK-STRIPPED`; damaged markers: `W-BLOCK-MARKERS`, imported whole). Skipped with
+`W-IMPORT-SKIPPED-FILE`: invalid frontmatter, non-UTF-8, symlinks, files over 1 MiB; empty non-manual bodies give
+`W-IMPORT-EMPTY-RULE`; rule files containing the managed marker are skipped as outputs. Conflicting twins:
+`W-IMPORT-CONFLICT`. Exit 0 with warnings; exit 2 with `E-IMPORT-NOTHING` when nothing could be read and
+`E-TARGET-MISSING` for a missing repo. `--json` prints `{schema, ok, dryRun, repo, to, files[], skipped[], diagnostics,
+summary}`. The namespace used to recognise outputs is the default `rulecast` (S4's config can refine this).
 
 ### 11.5 Command-independent behaviours
 
@@ -985,6 +1026,8 @@ on Windows, macOS and Linux.
   → equivalent output. H6 importing into an existing source adds only new ids.
 - A1 conflicting frontmatter for identical bodies → warning, stricter wins. A2 id collision with different bodies →
   suffix + warning. A3 files in the rulecast namespace / manifest are skipped. A4 repo untouched (tree snapshot).
+- S6 coverage: `test/import.test.ts` (four layouts, dedupe, conflicts, collisions, dry-run, idempotent re-import, outputs
+  skipped, block stripped, round trip), `test/block.test.ts` (block text functions and engine flows), `test/adapters-s6.test.ts`.
 - A5 invalid frontmatter in a source file → that file reported and skipped, others imported; exit 0 with warnings,
   exit 2 only if nothing could be read (import is best-effort and loud).
 
@@ -1016,7 +1059,7 @@ on Windows, macOS and Linux.
    support under `.cursor/rules/`, frontmatter keys, whether `.md` is accepted, `.cursor/agents/` format, skills,
    `AGENTS.md` handling. Until verified the Cursor adapter ships the prefix layout (`<ns>--<id>.mdc`, which is safe
    either way) and agents/skills stay off.
-2. **Copilot agents/skills paths (S6):** verify `.github/agents/*.agent.md` and `.github/skills/` against GitHub docs.
+2. ~~**Copilot agents/skills paths**~~ S6: `.github/agents/NAME.agent.md` confirmed; `.github/skills/` not found in the official docs, stays unverified and skipped. Open: whether `.github/agents/` accepts subfolders (the adapter uses a flat name) and whether Copilot reads `.claude/` paths.
 3. ~~**Claude Code and AGENTS.md**~~ settled in S3: read only when no `CLAUDE.md` exists; the seed import stays (§6.1).
 3a. ~~**Skill identity**~~ settled in S3: folder name by default, frontmatter `name` overrides (§6.2).
 3b. **Tools reading git-excluded files (S3/S6):** confirm each tool still loads files hidden by `.git/info/exclude`
@@ -1115,3 +1158,20 @@ on Windows, macOS and Linux.
     resolved to its toplevel, so it is not deduped against that repo's root; for overlapping `targets[]` entries the
     first matching entry's overrides win; `--json` `repos[].path` is absolute; the npm cache key does not include the
     registry URL.
+
+- **S6:** AGENTS.md and Copilot adapters, `block` ownership, `rulecast import`. No change to the frozen CLI surface.
+  - **Manifest (§7.2, additive):** an entry may have `kind: "block"` with `block: "<id>"`; `hash` covers the region only.
+    Schema stays 1, but an older rulecast rejects a manifest containing a block entry. Block ownership is specified in §5.
+  - **Adapter interface (§8, additive):** `PlannedFile.block` and `PlannedFile.unlessExists`. New engine actions
+    `skip-block` and `skip-shadow` (replacing `E-OWNERSHIP-UNSUPPORTED` for blocks).
+  - **AGENTS.md** (§6.4): seed-once by default, opt-in `mode: "block"` in commit mode. **Copilot** (§6.2): rules under
+    `.github/instructions/<ns>/`, custom agents flat `.github/agents/<ns>--<name>.agent.md` behind `agents: true`. Default
+    registry is now claude, cursor, agentsmd, copilot. Layout verification: §6.1 (Copilot and AGENTS.md confirmed; Cursor
+    still unverified; Copilot skills unverified).
+  - **S3 open item closed:** the generated `CLAUDE.md` stub no longer shadows a hand-written `AGENTS.md` (§6.4).
+  - **`import`** (§11.4) implemented as described there.
+  - New codes: `W-BLOCK-MARKERS`, `W-BLOCK-REMOVED`, `E-BLOCK-INVALID`, `W-BLOCK-AFTER-SEED`, `I-SEED-SHADOW`, `I-AGENTSMD-BLOCK-DEGRADED`,
+    `W-AGENT-UNSUPPORTED`, `I-COPILOT-AGENTS-UNVERIFIED`, `I-STEALTH-INERT` (now emitted by Copilot), and the
+    `*-IMPORT-*` codes in §11.4.
+  - Import notes: unquoted `globs:` / `applyTo:` scalars (invalid YAML as editors write them) are quoted before parsing; a seed that rulecast generated and nobody edited (manifest hash equals disk hash) is not imported back. Known import gaps: identical bodies with different scoped globs merge into one rule (`W-IMPORT-CONFLICT`); `excludeAgent` is dropped, which widens that rule; an empty `.mdc` becomes an empty manual rule. Known gaps: `sync` still defaults to claude and cursor when no adapters are configured (S4 owns config); the import
+    namespace is the default `rulecast`; nested AGENTS.md and Copilot `excludeAgent` are not modelled.
