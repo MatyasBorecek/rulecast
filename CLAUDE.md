@@ -37,10 +37,19 @@ by hand, drift apart, and never reach the repos or ticket workspaces where the r
 - Tests: node:test or vitest; every adapter has golden-file tests.
 - Cross-platform paths (Windows is a first-class target).
 
-## Milestones
+## Design
 
-1. MVP: source → Claude Code + Cursor, single repo, non-destructive write, `.git/info/exclude`.
-2. Multi-repo / workspace mode (glob or list of repos).
-3. `check` (drift) + CI example.
-4. AGENTS.md + Copilot adapters.
-5. README with GIF, npm release, write-up article.
+`docs/design.md` is the authoritative spec (source layout, ownership model, manifest, adapter interface, config,
+CLI, required test scenarios). Implement from it; if reality contradicts it, update the doc in the same change.
+Sections marked **[frozen]** are on-disk or CLI formats: change them deliberately and note it in the changelog.
+
+## Milestones (match the phases in docs/design.md §14)
+
+0. Design and positioning (done): `docs/design.md`, README.
+1. Foundation (S1): TypeScript toolchain, CLI shell on `parseArgs`, source loader + frontmatter, CI on 3 OS.
+2. MVP (S2, S3): cast engine (plan/apply, ownership, manifest, `.git/info/exclude`), then Claude Code + Cursor
+   adapters, `init`, release 0.1.0. Cursor layout must be verified first (design §15).
+3. Multi-repo (S4): `targets`/workspace, source from path / git / npm. 0.2.0.
+4. Drift (S5): `check`, `--json`, exit 0/1/2, GitHub Action. 0.3.0.
+5. More adapters (S6): AGENTS.md + Copilot, `import`. 0.4.0.
+6. Launch (S7, S8): README with GIF, example repo, 1.0, write-up article.
