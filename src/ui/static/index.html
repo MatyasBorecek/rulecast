@@ -1,14 +1,23 @@
 <!doctype html>
-<!-- Owner: S12. Placeholder from the contract commit. -->
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>rulecast skills</title>
-    <link rel="stylesheet" href="/style.css">
-  </head>
-  <body>
-    <main id="app">rulecast skills UI (not implemented yet)</main>
-    <script src="/app.js"></script>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>rulecast skills</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <strong class="brand">rulecast skills</strong>
+  <span class="tag">experimental</span>
+  <nav id="tabs" class="tabs"></nav>
+  <span class="spacer"></span>
+  <label class="repo">Repo <select id="repo"></select></label>
+  <button id="stop" type="button" class="danger">Stop UI</button>
+</header>
+<p id="status" class="status" role="status"></p>
+<main id="app"></main>
+<script src="/app.js"></script>
+</body>
 </html>
