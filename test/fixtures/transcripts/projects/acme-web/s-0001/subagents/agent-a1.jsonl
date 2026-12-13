@@ -1,0 +1,1 @@
+{"type":"assistant","uuid":"sa-1","sessionId":"s-0001","isSidechain":true,"timestamp":"2026-12-11T12:00:00.000Z","cwd":"C:\\work\\acme-web","message":{"role":"assistant","content":[{"type":"tool_use","id":"t9","name":"Skill","input":{"skill":"deploy","args":"CANARY-7f3a"}}]}}
