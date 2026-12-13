@@ -566,9 +566,23 @@ describe("S12 server", () => {
   });
 });
 
+/** Waits for the server; fails fast when the command ends before it starts. */
+async function started(done: Promise<number>, get: () => UiServer | undefined): Promise<UiServer> {
+  let ended = false;
+  let failure: unknown;
+  done.then(() => (ended = true), (e: unknown) => ((ended = true), (failure = e)));
+  for (;;) {
+    const s = get();
+    if (s) return s;
+    if (ended) throw failure ?? new Error("rulecast ui ended before the server started");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
 describe("S12 server over the real core", () => {
   itest("T-SKL-40 rulecast ui --json prints {url, port} and serves a real inventory", async () => {
     const t = await tmpSkillsEnv();
+    let live: UiServer | undefined;
     try {
       await mkdir(join(t.claudeHome, "skills", "deploy"), { recursive: true });
       await writeFile(join(t.claudeHome, "skills", "deploy", "SKILL.md"), skillMd("deploy", "Deploys acme-web."));
@@ -579,7 +593,8 @@ describe("S12 server over the real core", () => {
         open: async () => false,
         onStarted: (s) => (server = s),
       });
-      while (!server) await new Promise((r) => setTimeout(r, 10));
+      server = await started(done, () => server);
+      live = server;
       const c = client(server);
       assert.equal((await c.session()).status, 200);
       const inv = await c.get("/api/inventory");
@@ -593,12 +608,14 @@ describe("S12 server over the real core", () => {
       assert.equal(await done, 0);
       assert.equal((JSON.parse(stdout) as { data: { port: number } }).data.port, server.port);
     } finally {
+      await live?.close();
       await t.cleanup();
     }
   });
 
   itest("T-SKL-29 plan and apply a disable through the real core; the plan is then gone", async () => {
     const t = await tmpSkillsEnv();
+    let live: UiServer | undefined;
     try {
       await mkdir(join(t.claudeHome, "skills", "deploy"), { recursive: true });
       await writeFile(join(t.claudeHome, "skills", "deploy", "SKILL.md"), skillMd("deploy", "Deploys acme-web."));
@@ -608,7 +625,8 @@ describe("S12 server over the real core", () => {
         open: async () => false,
         onStarted: (s) => (server = s),
       });
-      while (!server) await new Promise((r) => setTimeout(r, 10));
+      server = await started(done, () => server);
+      live = server;
       const c = client(server);
       await c.session();
       const list = await c.get("/api/inventory");
@@ -624,6 +642,7 @@ describe("S12 server over the real core", () => {
       await c.post("/api/shutdown", {});
       assert.equal(await done, 0);
     } finally {
+      await live?.close();
       await t.cleanup();
     }
   });
