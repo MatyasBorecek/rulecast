@@ -53,3 +53,5 @@ Sections marked **[frozen]** are on-disk or CLI formats: change them deliberatel
 4. Drift (S5): `check`, `--json`, exit 0/1/2, GitHub Action. 0.3.0.
 5. More adapters (S6): AGENTS.md + Copilot, `import`. 0.4.0.
 6. Launch (S7, S8): README with GIF, example repo, 1.0, write-up article.
+7. Skill management (S9–S12, planned, design §17): read-only inventory and lint, then move / copy / disable,
+   experimental usage report, local web UI. Additive commands only; the frozen CLI stays.

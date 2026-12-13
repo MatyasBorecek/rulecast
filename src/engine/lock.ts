@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export class LockError extends Error {
@@ -22,6 +22,11 @@ function pidAlive(pid: number): boolean {
 export interface LockOptions {
   waitMs?: number;
   staleMs?: number;
+  /**
+   * When set, the holder rewrites `started` every `refreshMs` while it still owns the lock, so a long-running live
+   * holder is never taken over as stale. Keep it well below `staleMs`. Default: no refresh (sync behaviour).
+   */
+  refreshMs?: number;
 }
 
 /** Create-exclusive lock file holding pid and start time. Stale when the pid is gone or the lock is older than `staleMs`. */
@@ -42,7 +47,21 @@ export async function acquireLock(file: string, options: LockOptions = {}): Prom
         throw err;
       }
       await fh.close();
+      let refreshing: Promise<void> = Promise.resolve();
+      const timer =
+        options.refreshMs !== undefined && options.refreshMs > 0
+          ? setInterval(() => {
+              refreshing = refreshing.then(async () => {
+                const cur = await readFile(file, "utf8").catch(() => "");
+                if (!cur.includes(token)) return;
+                await writeFile(file, JSON.stringify({ pid: process.pid, started: Date.now(), token })).catch(() => undefined);
+              });
+            }, options.refreshMs)
+          : undefined;
+      timer?.unref();
       return async () => {
+        if (timer) clearInterval(timer);
+        await refreshing;
         // Only remove the lock if it is still ours (it may have been taken over as stale).
         const cur = await readFile(file, "utf8").catch(() => "");
         if (cur.includes(token)) await rm(file, { force: true });

@@ -6,7 +6,7 @@ need a note in the changelog because they alter on-disk formats or the public CL
 Contents: 1 Positioning · 2 Concepts and vocabulary · 3 Source layout · 4 Rule frontmatter · 5 Ownership model ·
 6 Targets, namespaces, capabilities · 7 Manifest and git hygiene · 8 Adapter interface · 9 Configuration and
 source resolution · 10 Multi-repo mode · 11 CLI surface · 12 Dependencies · 13 Test scenarios · 14 Phase map ·
-15 Open questions
+15 Open questions · 16 Changelog · 17 Skill inventory and management (S9–S12)
 
 ---
 
@@ -1074,6 +1074,11 @@ on Windows, macOS and Linux.
 | S5 | `check`, `--json`, GitHub Action | §11.2 | §5 decision table |
 | S6 | agentsmd + copilot, `import` | §6.4, §11.4 | |
 | S7 | launch | README, examples, release | §1 table re-verified (explicit acceptance item) |
+| S8 | 1.0 release, write-up | owner checklist (`docs/releasing.md`) | |
+| S9 | skill inventory, read-only, 1.1.0 (planned) | §17.3–§17.8 | §17.2 facts, §17.17 q. 4, 6, 7; contract §17.13 |
+| S10 | skill moves and toggles, 1.2.0 (planned) | §17.6, §17.9, §17.10 | §17.17 q. 1–3 |
+| S11 | skill usage report, experimental, 1.3.0 (planned) | §17.11 | §17.17 q. 5 |
+| S12 | local UI, experimental, 1.4.0 (planned) | §17.12 | contract only (fixtures via `makeInventory`) |
 
 ---
 
@@ -1096,6 +1101,7 @@ on Windows, macOS and Linux.
 6. **MCP/hooks/permissions** – out of scope until there is real demand.
 7. **Windows long paths / junction handling** – covered by the safety tests; decide whether to require
    `core.longpaths` guidance in docs after S1's CI results.
+8. **Skill inventory (S9–S12):** see §17.17.
 
 ---
 
@@ -1240,3 +1246,675 @@ on Windows, macOS and Linux.
   `I-CODEX-AGENT-FIELDS-DROPPED` and `W-CODEX-SKILL-NO-NAME`. agentsmd no longer warns about skills and agents that
   codex delivers. The Claude adapter now records a skill file's real origin (`skills/<folder>/<file>`, was
   `skills/<file>`) in the manifest. Not enabled by default (`sync` still defaults to `claude`, `cursor`).
+- **§17 (2026-12-13):** skill inventory and management designed as phases S9–S12 (planned, no code yet). Additive
+  only: a new `skills` command group and `ui` (§11 unchanged), new diagnostic codes listed in §17.8. §14 gains S8
+  (1.0 release) and the planned S9–S12.
+- **§17 finalised (2026-12-13):** §17 rewritten as the build spec for S9–S12 (contract, final option tables, `--json`
+  schema 1 documents, diagnostic codes, state dir and journal, write-safety rules, UI security, module ownership,
+  T-SKL-01–42). Adds commands only (`skills list|show|doctor|cost|move|copy|disable|enable|restore|usage`, `ui`);
+  §11 and every existing frozen format are unchanged. The skills `--json` documents (§17.7) are stable from 1.1.0
+  and frozen on release. Releases: S9 1.1.0, S10 1.2.0, S11 1.3.0, S12 1.4.0. `acquireLock` gains an optional
+  refresh; `sync` behaviour is unchanged.
+
+---
+
+## 17. Skill inventory and management (S9–S12)
+
+Status: **decided 2026-12-13**, not implemented. This section is the spec the S9–S12 phases build from, in parallel,
+after one contract commit (§17.13). It extends rulecast from "cast skills into repos" to "see and tidy every skill on
+this machine". Same rules as the rest of this document: clean-room, verified facts only; an unverified or inferred
+fact is labelled and never relied on silently. **§11 is unchanged**: everything here is a new command (`skills`,
+`ui`) with its own options; no existing command, flag, exit code or `--json` field changes meaning. The `--json`
+documents of §17.7 are **stable from 1.1.0** and become **[frozen]** with that release.
+
+### 17.1 Goals and non-goals
+
+A Claude Code user ends up with skills in many places: personal, managed, per project and per nested folder, from
+plugins, from claude.ai sync, plus legacy `.claude/commands/`. Nothing shows which skills exist, which one wins for a
+name, which copies have drifted apart, what the always-loaded listing costs, or which skills are never used.
+rulecast already loads, hashes and casts skills, so the inventory is the other half of the same job.
+
+Goals:
+
+1. A read-only inventory with lint, resolution and listing cost (`skills list|show|doctor|cost`, S9).
+2. A few crash-safe, reversible write operations (`move`, `copy`, `disable`, `enable`, `restore`, S10).
+3. A local, privacy-preserving usage report over Claude Code transcripts (`skills usage`, S11, experimental).
+4. A loopback-only web UI over the same core (`rulecast ui`, S12, experimental).
+
+Non-goals: a marketplace or registry; editing `SKILL.md` content; anything that talks to the network (the UI
+listens on loopback only and fetches nothing); a native desktop app (reconsidered only after `rulecast ui` is in
+use); Windows-only features; editing `enabledPlugins` or any plugin file; Codex (`.agents/skills`) scanning, which
+joins as a second scanner after S10 (§17.16).
+
+### 17.2 Verified facts
+
+Source: code.claude.com/docs/en `skills`, `permissions`, `settings`, `managed-settings`, `plugins/loading`,
+`plugins-reference`, `claude-directory`, read 2026-12-13, plus a key-only scan of one local install (no values
+printed). "Inferred" = stated indirectly; "unverified" = not stated anywhere read.
+
+| Fact | Status |
+|---|---|
+| Personal skills `<claudeHome>/skills/<name>/SKILL.md`; project `<repo>/.claude/skills/`; legacy `.claude/commands/*.md` (personal and project); a skill beats a command of the same name | Confirmed |
+| Managed dir: `/Library/Application Support/ClaudeCode/` (macOS), `/etc/claude-code/` (Linux and WSL; user-writable on WSL), `C:\Program Files\ClaudeCode\` (Windows; the legacy `C:\ProgramData\ClaudeCode` is not read). It holds `managed-settings.json`, `managed-settings.d/*.json`, `managed-mcp.json` | Confirmed |
+| Managed skills at `<managed dir>/.claude/skills/<name>/SKILL.md` | **Inferred** (the skills page says so; the managed-settings page does not list it) |
+| Same name: managed beats personal, personal beats project | Confirmed |
+| Nested `<rel>/.claude/skills/` is namespaced by path (`/apps/web:deploy`); nested skills load the first time Claude touches a file in that subdirectory, not at startup | Confirmed |
+| Between two `--add-dir` directories the first added wins; the other becomes `/<prefix>:<skill>` (v2.1.309+) | Confirmed; not modelled (§17.3) |
+| Skill entries may be symlinks | Confirmed |
+| Reserved: names `anthropic-skills` and `anthropic-skills:*`; `<claudeHome>/skills/synced/` (claude.ai sync, not to be hand-edited); `skills/.trash/` exists | Confirmed |
+| Name refuses control, zero-width, bidi and private-use characters, any blank other than a single space between words, and `<` `>` | Confirmed |
+| Identity: frontmatter `name`, default the folder; frontmatter is read only when `---` is line 1; bad YAML still loads the skill without metadata; unknown keys ignored; frontmatter booleans accept yes/no/on/off/1/0 | Confirmed |
+| Plugins: root `<claudeHome>/plugins` (moved by `CLAUDE_CONFIG_DIR` or `CLAUDE_CODE_PLUGIN_CACHE_DIR`); versions in `cache/<marketplace>/<plugin>/<version>/`, several may coexist (orphaned ones kept 14 days); the active path is `installPath` in `installed_plugins.json` (`{version:2, plugins:{"<name>@<marketplace>":[{scope, installPath, version, …}]}}`, an **array** per id); enabled state `enabledPlugins["<name>@<marketplace>"]` (boolean) merged across settings; unset means the manifest `defaultEnabled` (default true) | Confirmed; which file `CLAUDE_CODE_PLUGIN_CACHE_DIR` moves is **inferred** |
+| Other plugin origins: `@inline` (`--plugin-dir`), `@skills-dir` (a folder inside a skills dir with `.claude-plugin/plugin.json`), `@synced` (`plugins/synced/`, no install record). Plugin skills: `skills/<name>/SKILL.md` plus dirs named by the manifest `skills` key; a plugin with only a root `SKILL.md` is one skill; always invoked as `/<plugin>:<skill>` | Confirmed |
+| `skillOverrides: {"<name>": "on"\|"name-only"\|"user-invocable-only"\|"off"}`, missing = `on`; matched by name only in user, project and local settings; `/skills` writes `.claude/settings.local.json`; in managed settings or a `--settings` file an alias entry can only restrict; plugin skills are not affected | Confirmed |
+| `skillOverrides` merges per key across settings files; one name entry hides same-named skills in two scopes | **Unverified** (§17.17) |
+| Listing: name + description of every model-invocable skill is in context; `description` + `when_to_use` cut at `skillListingMaxDescChars` (default 1,536); budget = `skillListingBudgetFraction` (default 0.01) × context window, or a fixed `SLASH_COMMAND_TOOL_CHAR_BUDGET` characters; every name is always listed; on overflow, descriptions of the least-invoked skills drop first; `disable-model-invocation: true` skills are not listed | Confirmed; no fixed default in characters |
+| Claude Code watches skill dirs and applies adds, edits and removals live; `/reload-skills` rescans | Confirmed |
+| Transcripts `<claudeHome>/projects/<project>/<session>.jsonl`, subagents in `<session>/subagents/*.jsonl` (same format); project dir = cwd with `:` `\` `/` replaced by `-`; retention `cleanupPeriodDays` (default 30); set-aside copies `*.orphaned-*.jsonl`, `*.jsonl.superseded-*`; skill calls are `tool_use` `name:"Skill"` `input:{skill,args?}`; slash calls show `<command-name>` in user text | Observed locally, **undocumented**: unstable by definition |
+| `SKILL.md` should stay under 500 lines; `claude plugin validate <dir>` exists (v2.1.233+) | Confirmed |
+
+The precedence and location facts are data in one module (`resolve.ts`), as the adapter layouts are (§6.1), so a
+docs change is a local fix.
+
+### 17.3 Scopes and discovery
+
+Four scopes: `managed`, `personal`, `project`, `plugin`. Nested folders are `project` entries with a `namespace`;
+legacy commands are `kind: "command"` in the personal or project scope. `--add-dir` directories are a per-session
+flag that rulecast cannot see on disk and are not modelled.
+
+**Seams.** Core code reaches the home dir only through `SkillsEnv` (`src/skills/env.ts`, the only file in
+`src/skills/` that imports `node:os`). `claudeHome`: `RULECAST_CLAUDE_HOME`, else `CLAUDE_CONFIG_DIR`, else
+`<home>/.claude`. `managedDir`: `RULECAST_CLAUDE_MANAGED`, else the per-OS path of §17.2. `stateDir` (§17.9):
+`RULECAST_STATE`, else `%LOCALAPPDATA%\rulecast\state` (win32), `$XDG_STATE_HOME/rulecast`,
+`~/.local/state/rulecast`. `cacheDir`: as §9.3. There are no CLI flags for these. `RULECAST_TEST_GUARD=1` makes
+`skillsEnv()` throw if any resolved dir lies outside `os.tmpdir()`; the test helper always sets it.
+
+**Where discovery looks.**
+
+| Scope | Location | Notes |
+|---|---|---|
+| managed | `<managedDir>/.claude/skills/*/SKILL.md` | read-only; path inferred (§17.2); a platform with no documented dir is skipped with `I-SKILL-SCOPE-UNKNOWN`. On WSL the dir is user-writable; rulecast still treats it as read-only |
+| personal | `<claudeHome>/skills/*/SKILL.md`, `<claudeHome>/commands/**/*.md` | entries under `skills/synced/` are listed with `writable: false`; `skills/.trash/` is skipped |
+| project | `<repo>/.claude/skills/*/SKILL.md`, `<repo>/.claude/commands/**/*.md`, and every `<repo>/<rel>/.claude/skills/` (namespace `<rel>`, POSIX) | for every known repo (below) |
+| plugin | each distinct `installPath` in `<plugin root>/installed_plugins.json`, folders under `<plugin root>/synced/`, every `--plugins <dir>`, and `@skills-dir` plugins found inside any scanned skills dir | read-only; never "the newest version dir"; orphaned versions are never scanned |
+
+**Known repos** (`knownRepos`, no source needed): the consumer config's `targets` and `workspace` (§10, config is
+optional), every `--root <dir>` scanned for dirs containing `.claude/skills` or `.claude/commands`, and the git
+toplevel of `--cwd`. Deduplicated with `pathKey`; each `RepoRef` records `via` and `id` (12 hex of sha256 over the
+fold key of the root).
+
+**Plugins.** A folder inside a skills dir that contains `.claude-plugin/plugin.json` is a plugin (`@skills-dir`),
+not a skill. A plugin's skills are `skills/<name>/SKILL.md` plus the dirs named by its manifest `skills` key; a plugin
+with only a root `SKILL.md` is one skill. Entries are named `<plugin>:<skill>`. `enabled` comes from
+`enabledPlugins["<name>@<marketplace>"]` (highest settings layer that sets it, §17.5), else the manifest
+`defaultEnabled`, else true. Which install record of an id applies to which project is not modelled: every distinct
+`installPath` is listed. Undocumented plugin files (`blocklist.json`, `*-cache*.json`, `store/`, markers) are never
+read.
+
+**Walk rules (normative).**
+
+1. `lstat` everything; never follow a link, except exactly one link **at skill-folder level** that points to a
+   directory: it is followed and recorded as `linkedTo`. Any other link or special file inside a skill sets
+   `hasLinks: true` and is hashed as `symlink:<target>` (never followed).
+2. Track visited directories by dev+ino. Skip `.git`, `node_modules` and `.rulecast-tmp-*`.
+3. Limits per root: depth 6, 200,000 entries, 10 s. Hitting one gives `W-SCAN-TRUNCATED` and a partial result.
+   Unreadable entries are counted in one `I-SKILL-UNREADABLE` per root.
+4. Read only `SKILL.md`, command files, settings files, rulecast manifests, `installed_plugins.json` and plugin
+   manifests. Every other file is only hashed and counted. Nothing from a skill is ever executed.
+
+**Reading `SKILL.md`.** At most 256 KiB are read; the frontmatter must close within the first 64 KiB. Decoding uses a
+fatal UTF-8 decoder: on failure, or on a UTF-16 BOM, `W-SKILL-ENCODING` and the skill is treated as having no
+metadata (as Claude Code does). YAML goes through `src/frontmatter.ts` (core schema, no custom tags, alias cap).
+Hashing streams the bytes; a skill tree over 100 MB gets `hash: null`, `rawHash: null`
+(`I-SKILL-HASH-SKIPPED`) and cannot be moved or copied.
+
+**Names.** Name = frontmatter `name` (frontmatter booleans parsed as Claude Code does: yes/no/on/off/1/0), else the
+folder; a command's name is its file name without `.md` (the naming of commands in subfolders is not modelled). Names
+are compared with `foldKey` (NFC + lower case) on every OS.
+
+### 17.4 Data model
+
+Types live in **`src/skills/model.ts`** (contract-owned, frozen with the contract commit); it is the source of truth
+for field types. This table states the semantics. All paths are POSIX-style (`/`, drive kept as `C:/x`) and
+**absolute**: unlike §2, a skill inventory spans the home dir, so there is no single repo root to be relative to.
+Native paths exist only at the I/O boundary (`src/skills/paths.ts`).
+
+| Type.field | Meaning |
+|---|---|
+| `SkillEntry.id` | 12 hex of sha256(`scope` + NUL + `foldKey(dir)`); stable across runs; the only handle the UI uses |
+| `.name` | invocation name without `/`: `deploy`, `apps/web:deploy`, `plug:deploy` |
+| `.folder`, `.kind` | folder (or command file) name; `"skill"` or `"command"` |
+| `.scope`, `.namespace`, `.plugin`, `.repo` | §17.3 |
+| `.root`, `.dir` | absolute skills/commands dir, and the skill folder or command file |
+| `.linkedTo?` | real target when the skill folder itself is a link (followed once) |
+| `.hasLinks` | any link, junction, FIFO or device inside the skill |
+| `.enabled?` | plugin entries only: plugin enabled state (§17.3) |
+| `.description`, `.frontmatter` | parsed metadata; `{}` when absent or unparsable |
+| `.userInvocable`, `.modelInvocable` | from frontmatter (`user-invocable`, `disable-model-invocation`), before overrides |
+| `.listingChars`, `.listingCapped` | length of `description` + `when_to_use`, capped at the effective `skillListingMaxDescChars` (§17.5); whether it was cut |
+| `.files[]` | `{path (relative), size, hash, rawHash}` |
+| `.bytes` | sum of sizes |
+| `.hash` | `skillTreeHash`: sorted `path NUL hashBytes(…)` lines, CRLF-insensitive for text; used for duplicate and drift detection only |
+| `.rawHash` | `skillRawTreeHash`: same structure over raw bytes, no normalisation; used for copy verification, plan preconditions and backups |
+| `.managedBy?` | `{tool:"rulecast", manifest, origin, modified}` when a rulecast manifest (stealth or commit, §7.1) records files under `.claude/skills/<folder>/` as `managed`; `modified` = any on-disk hash differs. Never set for personal, managed or plugin scope. Not the same thing as `scope: "managed"` |
+| `.writable` | false for managed and plugin scope, `synced`, and `managedBy` |
+| `.diagnostics` | per-entry findings |
+| `RepoRef` | `{id, root, via: "config"\|"workspace"\|"root-scan"\|"cwd", isGit}` |
+| `OverrideLayer` | one settings file: `{file, level: "managed"\|"personal"\|"project"\|"project-local", repo?, values, error?}`; holds `skillOverrides` only. `enabledPlugins` and the budget keys are read by `settings.ts` (`readBudget`) and are not part of the inventory |
+| `Inventory` | `{schema:1, generatedAt, claudeHome, repos, entries, overrides, diagnostics}` |
+| `ResolvedSkill` | per name in one cwd view: `{name, winner, shadowed[], override, overrideFrom?, visibility}` |
+| `Visibility` | `hidden` (override `off`), `name-only` (override `name-only`), `user-only` (override `user-invocable-only` or `disable-model-invocation`), else `listed` |
+| `SkillPlan` | `{schema, id, action, runId, entries, steps, preconditions, blocked, fingerprint, diagnostics}`; `blocked` = any error diagnostic |
+| `SkillPlan.preconditions[]` | `{path, kind: "tree"\|"absent"\|"file", rawHash?}` (§17.10) |
+| `SkillPlan.fingerprint` | sha256 over steps + preconditions |
+| `PlanStep` | `copy-dir`, `verify`, `backup-dir`, `delete-dir`, `set-override`, `archive`, `unarchive`; staging and trash are internal to `apply.ts` |
+| `RunJournal` | `{schema, runId, action, startedAt, finishedAt?, plan, done, state}` (§17.9) |
+| `UsageEvent` | `{at, session, project?, skill, via: "slash"\|"tool"\|"unknown"}`; `session` is a hash, `project` a basename (§17.11) |
+
+Shared helpers (contract, implemented): `skillTreeHash` and `skillRawTreeHash` (`hash.ts`), `entryId`, `toPosix`,
+`toNative` (`paths.ts`), `sanitizeText` (`text.ts`), `okDoc`/`errDoc` (`envelope.ts`), `runId` (moved to
+`src/engine/runid.ts`, shared with `sync`), `findConsumerFile` (moved to `src/config/locate.ts`).
+
+### 17.5 Resolution, precedence and overrides
+
+`resolve(inventory, cwd)` (pure) computes what Claude Code would load when started in `cwd`:
+
+1. Collect `<repo>/.claude/skills` and `.claude/commands` from `cwd` up to the git toplevel (or up to, not including,
+   the home dir outside git), plus personal, managed and enabled plugin entries.
+2. `.claude/skills` dirs **below** `cwd` are nested: namespaced `<rel>:<skill>` and loaded lazily. Dirs between `cwd`
+   and the repo root are treated as un-namespaced (**inferred**, §17.17).
+3. Per name: managed > personal > project; within one scope a skill beats a command (`I-SKILL-COMMAND-SHADOWED`).
+   Plugin and nested names are namespaced and never clash with plain names. Losers are `shadowed`.
+4. Apply the effective override (below) to get `visibility`.
+
+`list` and `doctor` report the whole inventory (every known repo); `show`, `cost` and the shadowing checks of
+`move`/`copy` use the `--cwd` view.
+
+**Overrides are name-wide.** A `skillOverrides` entry matches by name, not by scope or path, so `disable deploy`
+affects every skill named `deploy` that the written file applies to; `disable` warns `W-SKILL-OVERRIDE-NAME-WIDE` when
+more than one entry has that name. Plugin skills cannot be disabled this way: `E-SKILL-OVERRIDE-UNSUPPORTED`, hint
+"disable the plugin with `/plugin`". rulecast never edits `enabledPlugins`.
+
+| `--in` | File written | Default when |
+|---|---|---|
+| `project` | `<repo>/.claude/settings.local.json` (what `/skills` writes) | the entry is in a repo |
+| `personal` | `<claudeHome>/settings.json` | otherwise |
+
+**Effective value** (`effectiveOverride`, pure): managed settings first (they can only restrict), then
+project-local > project > personal, taking the highest layer that sets the key. This assumes per-key merge, which is
+**unverified**; until a live test settles it (§17.17), every plan that writes an override also reports
+`W-SKILL-OVERRIDE-MASKED` when another layer would still decide the result for an affected repo. Budget settings
+(`skillListingBudgetFraction`, `skillListingMaxDescChars`) and `enabledPlugins` are read with the same layer order.
+`Skill(...)` permission rules are not evaluated in 1.x (§17.16).
+
+### 17.6 CLI (additive to §11)
+
+**Parsing under the frozen §11 model.** `skills` and `ui` join `CommandName`. For `skills`, the next non-dash token
+(skipping the values of `--config`/`--cwd`) is the subcommand; it is removed from the positionals and the rest is
+parsed `strict` against `GLOBAL_OPTIONS` plus that subcommand's table (`SKILLS_OPTIONS`). `rulecast skills` with no or
+an unknown subcommand is a usage error (exit 2) listing the subcommands; `rulecast skills --help` and
+`rulecast skills <sub> --help` exit 0. `ui` is top level. Global options (§11) apply everywhere. The tables below are
+**final with the contract commit; phases do not add flags.**
+
+| Command | Positionals | Options |
+|---|---|---|
+| `skills list` | – | `--scope <s>` (multi), `--root <dir>` (multi), `--plugins <dir>` (multi) |
+| `skills show` | `<name\|id>` | `--root`, `--plugins` |
+| `skills doctor` | – | `--scope`, `--root`, `--plugins`, `--strict` |
+| `skills cost` | – | `--root`, `--plugins`, `--context <tokens>` (default 200000) |
+| `skills move` | `<name\|id>` | `--to <personal\|project\|repo path>`, `--replace`, `--dry-run`, `--root`, `--allow-tracked` |
+| `skills copy` | `<name\|id>` | `--to`, `--replace`, `--dry-run`, `--root`, `--allow-tracked` |
+| `skills disable` | `<name\|id>` | `--in <personal\|project>`, `--via <override\|archive>` (default `override`), `--dry-run`, `--allow-tracked` |
+| `skills enable` | `<name\|id>` | `--in <personal\|project>`, `--dry-run` |
+| `skills restore` | `[<run-id>]` | `--dry-run` |
+| `skills usage` | – | `--since <YYYY-MM-DD\|Nd>`, `--cache`, `--root` |
+| `ui` | – | `--port <n>` (default 0 = random), `--open` |
+
+Semantics:
+
+- `<name|id>` matches an invocation name (fold key) or an entry id. No match: `E-SKILL-NOT-FOUND`; several matches:
+  `E-SKILL-AMBIGUOUS` listing the ids. `enable` also looks in the archive index (§17.9).
+- `--to project` is the repo of `--cwd`; a path must be a known repo or a git toplevel, else the existing
+  `E-TARGET-MISSING` / `E-TARGET-NOT-ROOT`.
+- `show` prints every copy of the name, the winner from `--cwd`, hashes and a per-file summary between copies
+  (same / differs / missing); no text diff in the CLI.
+- `cost` prints listing characters per scope and in total against the budget (§17.7); tokens are labelled estimates.
+- `disable --via override` writes `skillOverrides.<name> = "off"`; `--via archive` moves the folder into the archive.
+  `enable` reverses whichever `disable` did (archive first; both present: `E-SKILL-AMBIGUOUS`).
+- `restore` with no run id lists runs (`RunsDoc`); with an id it restores that run's backups.
+- `ui` prints the URL to stderr (`{url, port}` on stdout with `--json`) and does **not** open a browser unless
+  `--open` is given (§17.12).
+- Human output: every string read from disk passes through `sanitizeText()` (§17.10, rule 18).
+
+**Exit codes** (§11 conventions, 2 wins over 1 over 0):
+
+| Command | 0 | 1 | 2 |
+|---|---|---|---|
+| `list`, `show`, `cost`, `usage` | success | – | error, not found, ambiguous |
+| `doctor` | no error finding (and no warning under `--strict`) | an error finding, or a warning under `--strict` | run error |
+| `move`, `copy`, `disable`, `enable`, `restore` | applied, or dry-run of an unblocked plan | – | blocked plan (also under `--dry-run`), failed apply, lock or recovery error |
+| `ui` | stopped normally (Ctrl+C, idle, hard stop, shutdown) | – | `E-UI-PORT`, start-up error |
+
+A contract stub prints `E-NOT-IMPLEMENTED` and exits 2. §11.5's statement that `--dry-run` exists on `sync` and
+`import` stays true for §11; the skills write commands add their own `--dry-run`.
+
+### 17.7 `--json` documents (schema 1)
+
+Stable from 1.1.0 (**[frozen]** once released: fields may be added; existing ones keep name, type and meaning).
+One document on stdout, human text on stderr, as §11. Unlike `sync`/`check`, skills documents use an envelope:
+`{schema:1, ok:true, command:"skills <sub>", data:<payload>}`; errors are `{schema:1, ok:false, command,
+error:{code, message, hint?}}`.
+
+| Command | `data` |
+|---|---|
+| `list` | `ListDoc`: `{claudeHome, cwd, repos[], skills[], diagnostics[]}`; each skill is a `SkillEntry` without `files`, `frontmatter`, `diagnostics`, plus `override` and `shadowedBy?` (entry id) |
+| `show` | `ShowDoc`: `{cwd, name, winner, shadowed[], override, overrideFrom?, visibility}` with full entries (`files[]`, `frontmatter`) |
+| `doctor` | `{strict, findings:[{code, severity, message, entry?, path?, line?, hint?}], counts:{error, warning, info}}` |
+| `cost` | `{contextTokens, budgetChars, budgetSource:"env"\|"settings"\|"default", budgetEstimated, maxDescChars, usedChars, usedTokens, overBudget, lines:[{name, entry, scope, visibility, listingChars, capped, tokens}]}` |
+| `usage` | `{experimental:true, since?, oldest?, filesRead, linesRead, linesSkipped, unknown, rows:[{name, entry?, count, sessions, lastUsed}], unused:[name]}` |
+| `move`, `copy`, `disable`, `enable`, `restore <id>` | `WriteDoc`: `{dryRun, plan:{id, action, runId, entries, steps, preconditions, blocked, fingerprint, diagnostics}, result?:{planId, runId, ok, done, failed?:{step, code, message}, journal, diagnostics}}` |
+| `restore` (no id) | `RunsDoc`: `{runs:[{runId, action, state, startedAt, finishedAt?, bytes}]}` |
+| `ui` | `{url, port}` |
+
+A blocked plan prints the `WriteDoc` with `ok:false` and `error` taken from its first error diagnostic.
+
+**Cost arithmetic.** `budgetChars` = `SLASH_COMMAND_TOOL_CHAR_BUDGET` from the process environment when set
+(`budgetSource:"env"`, exact); else `skillListingBudgetFraction` (settings, else 0.01) × `--context` × 4
+(`budgetEstimated:true`, 4 characters per token). `maxDescChars` = `skillListingMaxDescChars` (settings, else 1,536).
+Only entries loaded at start count (nested-below-cwd and disabled plugins do not); `hidden` and `user-only` entries
+count 0. `tokens` = ceil(chars / 4), always an estimate. `cost` exits 0 even when over budget; `doctor` carries
+`W-SKILL-BUDGET`.
+
+### 17.8 Diagnostic codes
+
+Codes are stable identifiers; the prefix is the severity. Existing codes (§3, §16) keep their meaning.
+
+| Code | Sev. | Phase | Meaning |
+|---|---|---|---|
+| `E-NOT-IMPLEMENTED` | E | C | contract stub reached (removed as phases land) |
+| `E-USAGE` | E | C | usage error of a `skills` subcommand or `ui`; under `--json` it is an error envelope (exit 2) |
+| `E-TEST-GUARD` | E | C | `RULECAST_TEST_GUARD=1` and a skills path resolved outside the temp dir (tests only) |
+| `E-SKILL-NOT-FOUND` | E | S9 | no entry matches the name or id |
+| `E-SKILL-AMBIGUOUS` | E | S9 | several entries match; ids listed |
+| `E-SKILL-MANAGED` | E | S10 | the skill (or the target) is owned by a rulecast manifest; change the rulecast source instead. Disable by override stays allowed |
+| `E-SKILL-READONLY` | E | S10 | source to move/archive or target lies in managed, plugin or `synced` scope, or inside `.git/` |
+| `E-SKILL-EXISTS` | E | S10 | target folder or name exists (fold key, folder or frontmatter name), or the target repo's manifest knows the name; `restore` never overwrites |
+| `E-SKILL-RESERVED-NAME` | E | S10 | target name is `synced`, `anthropic-skills` or `anthropic-skills:*` |
+| `E-SKILL-LINK` | E | S10 | skill folder is a link, or contains a link, junction, FIFO or device; paths listed. Move, copy, archive refused |
+| `E-SKILL-VERIFY` | E | S10 | raw tree hash or file list (with case) of a copy differs from the source |
+| `E-SKILL-PLAN-STALE` | E | S10 | a plan precondition no longer holds at apply time |
+| `E-SKILL-SOURCE-BUSY` | E | S10 | source could not be renamed into trash (locked file); the target was rolled back |
+| `E-SKILL-CWD` | E | S10 | the process cwd is inside the source or the target |
+| `E-SKILL-TRACKED` | E | S10 | a source file, or the `settings.local.json` to write, is tracked by git; `--allow-tracked` downgrades it to `W-SKILL-TRACKED` |
+| `E-SKILL-OVERRIDE-UNSUPPORTED` | E | S10 | override requested for a plugin skill |
+| `E-SKILL-LONG-PATH` | E | S10 | Windows: a final path in the plan is 260 characters or longer |
+| `E-SKILL-TOO-LARGE` | E | S10 | skill over 50 MB or 5,000 files, or not hashed (`I-SKILL-HASH-SKIPPED`) |
+| `E-SKILL-JOURNAL` | E | S10 | an unfinished journal cannot be read or resolved; nothing else is written until it is |
+| `E-SETTINGS-PARSE` | E | S10 | settings file is not strict JSON (comments, trailing commas, syntax) |
+| `E-SETTINGS-DUPLICATE-KEY` | E | S10 | duplicate key at any depth |
+| `E-SETTINGS-ROUNDTRIP` | E | S10 | re-serialising would change more than `skillOverrides.<name>` |
+| `E-SETTINGS-BUSY` | E | S10 | the file kept changing under us (3 retries) |
+| `E-RESTORE-UNKNOWN-RUN` | E | S10 | no such run id |
+| `E-UI-PORT` | E | S12 | the requested port is busy; no fallback |
+| `W-SKILL-SHADOWED` | W | S9 | same name in several scopes; winner and losers listed |
+| `W-SKILL-DRIFT` | W | S9 | same name, different `hash` across scopes or repos |
+| `W-SKILL-NO-DESCRIPTION` | W | S9 | missing `description` (existing code, §3) |
+| `W-SKILL-DESC-TRUNCATED` | W | S9 | `description` + `when_to_use` over the per-entry cap |
+| `W-SKILL-FRONTMATTER` | W | S9 | `---` not on line 1, frontmatter not closed within 64 KiB, or YAML that does not parse |
+| `W-SKILL-NAME-MISMATCH` | W | S9 | frontmatter `name` differs from the folder (existing code, §3) |
+| `W-SKILL-NAME-CHARS` | W | S9 | name has characters Claude Code refuses (§17.2) |
+| `W-SKILL-RESERVED-NAME` | W | S9 | an existing skill uses a reserved name |
+| `W-SKILL-LONG` | W | S9 | `SKILL.md` over 500 lines (guidance, not a limit) |
+| `W-SKILL-CASE-CLASH` | W | S9 | two folders differ only by case |
+| `W-SKILL-ENCODING` | W | S9 | `SKILL.md` not valid UTF-8, or has a UTF-16 BOM; read without metadata |
+| `W-SKILL-BUDGET` | W | S9 | listing over the budget in the `--cwd` view |
+| `W-SCAN-TRUNCATED` | W | S9 | a walk limit (depth, entries, time) was hit; result partial |
+| `W-SKILL-PROMOTE-SHADOWS` | W | S10 | the new personal copy will shadow project skills of that name; repos listed |
+| `W-SKILL-OVERRIDE-NAME-WIDE` | W | S10 | the override affects more than one entry |
+| `W-SKILL-OVERRIDE-MASKED` | W | S10 | another settings layer still decides the result for an affected repo |
+| `W-OVERRIDE-CHANGED` | W | S10 | `enable`: the value is no longer the one rulecast wrote; nothing changed |
+| `W-SKILL-TRACKED` | W | S10 | tracked files touched under `--allow-tracked`; `git status` will show it |
+| `W-USAGE-FORMAT` | W | S11 | over 20% of candidate lines skipped: the transcript format probably changed |
+| `I-SKILL-DUPLICATE` | I | S9 | same name, identical `hash` in several places |
+| `I-SKILL-COMMAND-SHADOWED` | I | S9 | a command hidden by a skill of the same name |
+| `I-SKILL-SCOPE-UNKNOWN` | I | S9 | a scope with no documented location on this platform was skipped |
+| `I-SKILL-UNREADABLE` | I | S9 | count of unreadable entries under one root |
+| `I-SKILL-HASH-SKIPPED` | I | S9 | tree over 100 MB, not hashed |
+| `I-SKILL-UNTRACKED` | I | S10 | a copy into a stealth-mode repo created an untracked folder; hint: `rulecast import` + `sync` to share it |
+| `I-SETTINGS-RELOAD` | I | S10 | a settings file was written; an open `/skills` menu may overwrite it |
+| `I-USAGE-EXPERIMENTAL` | I | S11 | printed by every `usage` run |
+
+`doctor` may add a hint to run `claude plugin validate <dir>` on plugin findings; it never runs it.
+
+### 17.9 State directory, journal, backups, locks
+
+`<state>` is `SkillsEnv.stateDir` (§17.3); mode 0700 on POSIX. Nothing of it lives in a repo.
+
+```
+<state>/skills/
+  lock                                  skills write lock (acquireLock)
+  overrides.json                        previous override values (§17.10 rule 14)
+  runs/<run-id>/journal.json            write-ahead journal, fsynced at each state
+  runs/<run-id>/backup/<entry-id>/      verified raw copy of every removed or replaced folder
+  runs/<run-id>/backup/settings/<n>.json  byte copy of each settings file before it was written
+  archive/<entry-id>/                   disable --via archive
+  archive/index.json                    entry id, name, original dir, scope, repo, rawHash, run id
+```
+
+**Journal states**: `planned → staged → committed → backed-up → source-trashed → done`, plus `rolled-back`.
+Operations use the subset they need (copy: `planned → staged → committed → done`; archive:
+`planned → backed-up → source-trashed → done`; unarchive and restore: `planned → staged → committed → done`). The
+journal names its staging and trash dirs before creating them.
+
+**Recovery**: every write command (`move`, `copy`, `disable`, `enable`, `restore`, UI apply) first takes the lock
+and resolves every unfinished journal: before `committed`, roll back (remove staging, restore a trashed `--replace`
+target); at `committed` or later, roll forward. A `.rulecast-tmp-*` dir is deleted only when a journal names it.
+Failure: `E-SKILL-JOURNAL`, nothing else written.
+
+**Locks**: skills writes take `<state>/skills/lock`, and also the repo's `<git-dir>/rulecast/lock` (§7.1) when writing
+into a repo that has a rulecast manifest; always in that order. `acquireLock` gains an optional refresh: the holder
+rewrites its timestamp every 60 s, so a live holder is never taken over as stale. The change to
+`src/engine/lock.ts` is contract-owned and does not change `sync` behaviour. Contention is the existing `E-LOCK`.
+
+**Backups** are kept until the user deletes them (pruning is later, §17.16). `restore` with no run id shows each
+run's size.
+
+### 17.10 Write safety (normative)
+
+Every rule applies to the CLI and to the UI, which call the same core.
+
+**Scope and refusals**
+
+1. Never write into managed, plugin or `synced` scope, or inside `.git/` (`E-SKILL-READONLY`).
+2. A `managedBy` skill is not moved, archived or copied over (`E-SKILL-MANAGED`); copying from it is allowed;
+   disabling it by override is allowed.
+3. A skill folder that is a link, or that contains any link, junction, FIFO or device, is refused for move, copy and
+   archive (`E-SKILL-LINK`, paths listed). Disable by override stays allowed.
+4. Target collisions use `foldKey` for the folder name and the frontmatter `name` on every OS (`E-SKILL-EXISTS`).
+   Targets named `synced` or `anthropic-skills*` are refused (`E-SKILL-RESERVED-NAME`). A name the target repo's
+   manifest knows is refused, because the next `sync` would hit `skip-collision`.
+5. `--replace` replaces the whole folder, never merges; the old folder goes to the backup in full first. Refused
+   when the existing folder is not `writable`.
+6. A source file tracked by git (`git ls-files`, read-only) gives `E-SKILL-TRACKED` unless `--allow-tracked`
+   (then `W-SKILL-TRACKED`). rulecast never runs a git command that writes.
+7. `E-SKILL-CWD` when `process.cwd()` is inside the source or the target.
+8. Windows: a final path of 260 characters or more is `E-SKILL-LONG-PATH`. Size cap: over 50 MB or 5,000 files is
+   `E-SKILL-TOO-LARGE`.
+9. A copy into a stealth-mode repo gives `I-SKILL-UNTRACKED`. A move or copy to personal that will shadow project
+   skills of that name in known repos gives `W-SKILL-PROMOTE-SHADOWS` listing them.
+
+**Plans**
+
+10. Every write is planned first; `--dry-run` prints the plan and writes nothing anywhere (repos, home, state).
+11. A plan stores a precondition for every path it touches: the source's `rawHash` (`tree`), the absence of the
+    target compared by fold key (`absent`), and each settings file's byte hash (`file`). `applyPlan` takes the
+    lock, runs recovery, re-checks every precondition and fails with `E-SKILL-PLAN-STALE` on any change. The CLI
+    re-checks too, although it plans and applies in one process.
+
+**Move protocol** (copy, archive, unarchive and restore are subsets)
+
+12. Staging and trash dirs are `<scope base>/.rulecast-tmp-<rand>/`, where the scope base is `<claudeHome>` or
+    `<repo>/.claude`: on the same volume as the target (staging) or the source (trash), never inside a scanned
+    `skills/` folder. Order:
+    1. write the journal (`planned`);
+    2. copy the source into staging, keeping bytes and the executable bit only (`staged`);
+    3. verify: `rawHash` and the file list including case (`E-SKILL-VERIFY`);
+    4. rename staging to the target (`committed`);
+    5. copy the source into the run backup and verify it (`backed-up`);
+    6. rename the source into trash (`source-trashed`). If that fails (a locked file), remove the target, mark the
+       journal `rolled-back` and fail with `E-SKILL-SOURCE-BUSY`. Never delete file by file inside a live skill
+       folder;
+    7. delete the trash (`done`). The read-only attribute is cleared only inside trash, after verification.
+
+**Settings edits**
+
+13. Strip and remember a UTF-8 BOM; parse strict JSON (`E-SETTINGS-PARSE` for comments or trailing commas);
+    duplicate keys at any depth are `E-SETTINGS-DUPLICATE-KEY`. Refuse with `E-SETTINGS-ROUNDTRIP` unless both hold:
+    re-serialising the parsed original, minified, equals the original with whitespace outside strings removed; and
+    the result differs only in `skillOverrides.<name>`. Write with the detected indent, EOL, BOM and final newline,
+    via temp file + rename after a byte backup into the run. Re-hash the file immediately before the rename; if it
+    changed, retry up to 3 times, then `E-SETTINGS-BUSY`. Print `I-SETTINGS-RELOAD`. The previous bytes of a refused
+    file are untouched.
+14. `disable` records the previous value (or its absence) in `<state>/skills/overrides.json`, keyed by the settings
+    file's real path and the name. `enable` restores that value only while the current value is still the one
+    rulecast wrote; otherwise it changes nothing and warns `W-OVERRIDE-CHANGED`. Without a record, `enable` removes
+    an `off` value and leaves any other value alone (`W-OVERRIDE-CHANGED`). Disabling a skill already `off` writes
+    nothing.
+15. `settings.local.json` and `.claude/` are created only in known repos. A tracked `settings.local.json` is refused
+    like rule 6.
+
+**Restore and output**
+
+16. `restore <run-id>` puts back that run's backups through staging; it never overwrites (`E-SKILL-EXISTS`) and
+    re-checks preconditions like any plan. `enable` from the archive is the same operation.
+17. A failed apply leaves the journal in its last state; the next write command converges it (rule 11, §17.9).
+18. Human output strips C0/C1 controls, bidi and zero-width characters from every string read from disk
+    (`sanitizeText()` in `src/skills/text.ts`); `--json` escapes them as JSON does.
+
+### 17.11 Usage report (experimental)
+
+`skills usage` is labelled experimental: `I-USAGE-EXPERIMENTAL` on every run, `"experimental": true` in JSON.
+
+- **Sources**: `<claudeHome>/projects/*/*.jsonl` and `<claudeHome>/projects/*/<session>/subagents/*.jsonl`;
+  set-aside copies (`*.orphaned-*.jsonl`, `*.jsonl.superseded-*`) are skipped. Events: a `tool_use` with
+  `name:"Skill"` gives `input.skill` (`via:"tool"`); `<command-name>` in user text gives `via:"slash"`. The window is
+  limited by Claude Code's `cleanupPeriodDays` (default 30); the report shows the oldest event it saw.
+- **Format instability**: the format is undocumented. The parser recognises known line shapes only, never throws,
+  and counts skipped lines; over 20% skipped among candidate lines gives `W-USAGE-FORMAT` and an empty-or-partial
+  report, never a wrong one. Parsing is fixture-driven and local to `usage.ts`.
+- **Privacy by construction**: `parseTranscriptLine` returns only `UsageEvent` (`at`, `session` = 12 hex of sha256
+  of the session id, `project` = basename of the line's `cwd`, `skill`, `via`); no other field leaves it. Lines are
+  read with a bounded splitter: a line over 1 MiB is discarded without being buffered; the last partial line of a
+  file is ignored. Errors name file and line number, never content. A skill name is reported only when it matches
+  the inventory (fold key); anything else is counted in `unknown`. `usage.ts` and `transcripts.ts` import neither
+  `node:net`, `node:http` nor `node:https` (purity test).
+- **Time**: a date-only `--since` is local midnight; `Nd` is N×24 h back; files with mtime before `--since` are
+  skipped; JSON times are ISO UTC.
+- **`--cache`** stores, under `<cacheDir>/skills/`, only aggregated counts keyed by a hash of the file path with its
+  size and mtime (any change invalidates the file's entry); never names of unknown skills, text or raw ids. Its
+  format is internal.
+- `unused` lists inventory names with no event in the window.
+
+### 17.12 Local UI (experimental)
+
+**Server**
+
+1. `node:http`, bound to `127.0.0.1` only with `listen({exclusive: true})`; there is no `--host`. A busy `--port`
+   fails with `E-UI-PORT` and never falls back. Default port 0 (random).
+2. Every request whose `Host` is not exactly `127.0.0.1:<port>` gets 421 before routing (also `localhost`,
+   `[::1]` and a missing Host).
+3. Non-GET requests need `Origin` equal to `http://127.0.0.1:<port>` (`null` or missing: 403). Any request with
+   `Sec-Fetch-Site` `cross-site` or `same-site` is refused (403). `OPTIONS` is 405; no CORS header is ever sent. A GET
+   without `Origin` is allowed for static files only. API requests with a body need `Content-Type:
+   application/json` (415); bodies are capped at 64 KiB (413).
+4. Writes are queued and applied one at a time.
+
+**Session bootstrap**
+
+5. The printed URL is `http://127.0.0.1:<port>/#<code>`, `<code>` a 128-bit hex bootstrap code, valid once for
+   120 s. The page sends it to `POST /api/session` and receives a 256-bit session token, kept in memory only; the
+   page then removes the fragment with `history.replaceState`. A second exchange is refused; one session per run.
+6. The token travels only in the `X-Rulecast-Token` header (never `Authorization`, a cookie or the query string),
+   compared with `timingSafeEqual`; missing or wrong is 401.
+7. The browser is opened only with `--open`: the URL must match `^http://127\.0\.0\.1:\d+/#[0-9a-f]+$` and is passed
+   to `spawn(argv, {shell: false})`: `rundll32 url.dll,FileProtocolHandler <url>` (Windows), `open <url>` (macOS),
+   `xdg-open <url>` (Linux). If the launch fails, the printed URL is the fallback.
+
+**Routes.** No parameter is a filesystem path: skills are addressed by entry ids and repos by `RepoRef.id` from this
+run's inventory; an unknown id is 404. Bodies are the same `OkDoc`/`ErrDoc` the CLI prints. `repo` defaults to the
+`--cwd` the UI was started in.
+
+| Method and path | Body / result |
+|---|---|
+| `POST /api/session` `{code}` | `{token}` (no token required) |
+| `GET /api/repos` | known repos with ids |
+| `GET /api/inventory?repo=<id>` | `ListDoc` |
+| `GET /api/skills/<id>?repo=<id>` | `ShowDoc` |
+| `GET /api/skills/<id>/skill-md` | `SKILL.md` text, truncated to 256 KiB; `text/plain; charset=utf-8`, not an envelope |
+| `GET /api/doctor?repo=<id>` | doctor document |
+| `GET /api/cost?repo=<id>&context=<n>` | cost document |
+| `GET /api/usage?since=<date\|Nd>` | usage document |
+| `GET /api/runs` | `RunsDoc` |
+| `POST /api/plan` `{action, entry?, runId?, to?, in?, via?, replace?, allowTracked?}` | `WriteDoc` (dryRun true); `to` is `{scope:"personal"}` or `{scope:"project", repo:<id>}` |
+| `POST /api/apply` `{planId, fingerprint}` | `WriteDoc` |
+| `POST /api/shutdown` | `{}` |
+
+**Plan and confirm.** The page shows the plan; the user confirms; apply follows. Plans are held in memory, bound to
+the session, single use, valid 5 minutes, at most 20. Apply removes the plan from the map, requires the matching
+fingerprint and re-checks preconditions under the lock (§17.10 rule 11): stale is 409 `E-SKILL-PLAN-STALE`, blocked
+is 422, unknown, expired or foreign-session plan id is 404. No background writes, no file watching that writes.
+
+**Headers on every response**: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
+img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+`X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
+`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. The page renders every string
+from disk with `textContent` only: no Markdown rendering, no `innerHTML`.
+
+**Never served**: transcript text, the contents of settings files, any file content other than `SKILL.md`
+(truncated). A comparison between copies diffs `SKILL.md` text in the page; other files show path and hash only.
+
+**Lifetime**: idle stop after 30 minutes without an authenticated API request (the page does not poll), hard stop
+after 8 hours, and on Ctrl+C or `/api/shutdown`. On exit the session and all plans are invalid.
+
+**Static files**: source in `src/ui/static/` (`index.html`, `app.js`, `style.css`, plain JS, no dependency).
+`scripts/copy-static.mjs` copies them to `dist/ui/static/` as the last build step (`clean && tsc && node
+scripts/copy-static.mjs`); `package.json` `files` already includes `dist`. At start the server loads exactly those
+three files, located with `new URL("./static/", import.meta.url)`, into an in-memory map served at `/`, `/app.js`
+and `/style.css`; any other path is 404 and no path is ever joined from the URL.
+
+### 17.13 Module layout, ownership and parallel build
+
+C = the contract commit (before any phase). After it, only the owner edits a file.
+
+| Path | Owner | Notes |
+|---|---|---|
+| `src/skills/model.ts` | C | types (§17.4), frozen |
+| `src/skills/env.ts`, `paths.ts`, `hash.ts`, `text.ts`, `errors.ts`, `envelope.ts` | C | implemented: seams and test guard, ids and path conversion, both tree hashes, `sanitizeText`, `SkillsError`/`notImplemented`, `okDoc`/`errDoc` |
+| `src/engine/runid.ts`, `src/config/locate.ts`, `src/engine/lock.ts` | C | moved `runId` and `findConsumerFile`; lock refresh |
+| `src/cli/options.ts`, `help.ts`, `main.ts`, `run-context.ts`, `src/engine/sync.ts` | C | final option tables; import moves only |
+| `src/cli/skills/index.ts` | C | `runSkills` dispatch |
+| `scripts/copy-static.mjs`, `package.json` | C | build step only, no version change |
+| `test/helpers/skills.ts` | C | `tmpSkillsEnv`, `makeClaudeHome`, `makeSkillTree`, `makeEntry`, `makeInventory`, `runSkillsCli`, `INTEGRATED`, `itest` |
+| `test/skills/contract.test.ts`, `purity.test.ts`, `test/cli.test.ts`, `test/readme.test.ts` | C | |
+| `src/skills/scan.ts`, `repos.ts`, `managed.ts`, `plugins.ts`, `discover.ts`, `settings.ts` | S9 | I/O |
+| `src/skills/resolve.ts`, `doctor.ts`, `cost.ts`, `views.ts` | S9 | pure |
+| `src/cli/skills/context.ts`, `list.ts`, `show.ts`, `doctor.ts`, `cost.ts` | S9 | `context.ts` is a C stub |
+| `src/skills/plan.ts` | S10 | pure |
+| `src/skills/apply.ts`, `journal.ts`, `settings-write.ts` | S10 | I/O (`editSettingsText` pure) |
+| `src/cli/skills/move.ts`, `copy.ts`, `disable.ts`, `enable.ts`, `restore.ts`, `write-common.ts` | S10 | |
+| `src/skills/usage.ts` (pure), `transcripts.ts` (I/O), `src/cli/skills/usage.ts` | S11 | |
+| `src/ui/api.ts`, `server.ts`, `launch.ts`, `src/ui/static/*`, `src/cli/ui.ts` | S12 | |
+| `test/skills/{discover,resolve,doctor,cost,cli-read}.test.ts` | S9 | |
+| `test/skills/{plan,apply,settings-write,cli-write}.test.ts` | S10 | |
+| `test/skills/usage.test.ts`, `test/fixtures/transcripts/` | S11 | |
+| `test/ui/{api,server,launch}.test.ts` | S12 | |
+| `docs/skills/<phase>.md`, `changes/<phase>.md` | phase | fragments only |
+
+Signatures are those of the contract stubs; a stub keeps its final signature and throws `notImplemented()`.
+
+**Purity test** (C): `node:os` only in `src/skills/env.ts`; `resolve`, `doctor`, `cost`, `views`, `plan`, `usage` and
+`src/ui/api.ts` import neither `node:fs` nor `node:http`; `usage.ts` and `transcripts.ts` import no `node:net`,
+`node:http`, `node:https`. **Contract test** (C): every subcommand parses and appears in help (it does not assert
+exit 2, so replacing stubs does not break it).
+
+**Parallel-build rules**
+
+1. Phases never edit contract-owned files, `README.md`, `CHANGELOG.md` or `docs/design.md`. Each writes
+   `docs/skills/<phase>.md` (behaviour, codes, README snippet) and `changes/<phase>.md` (changelog bullets); the
+   orchestrator folds them in after integration and deletes them. Neither directory is in `files`.
+2. S10, S11 and S12 unit-test against `makeInventory`, never against S9's `discover`. Anything that needs another
+   phase's real code (end-to-end CLI, UI over real discovery) uses `itest`, which skips unless `INTEGRATED` is true
+   or `RULECAST_SKILLS_IT=1`.
+3. Tests never read the real `~/.claude`; `tmpSkillsEnv()` sets every seam and `RULECAST_TEST_GUARD`.
+4. Integration order C, S9, S10, S11, S12, each rebased on the previous merge; after each merge `npm run typecheck &&
+   npm test`, and `git diff --name-only <contract>..<phase>` must stay inside that phase's rows. After the last merge
+   the orchestrator sets `INTEGRATED = true` and fixes `itest` failures.
+5. Nobody but the owner bumps `package.json`'s version, tags or publishes. No new runtime dependency.
+
+### 17.14 Required tests
+
+IDs are stable; 01–30 keep their phase ranges, 31+ are the safety additions. All on fictional homes and repos
+(`acme-web`, `todo-api`) in temp dirs, on Windows, macOS and Linux.
+
+| ID | Owner | Scenario |
+|---|---|---|
+| T-SKL-01 | S9 | each scope discovered; plugins via `installPath` (two versions on disk, only the active one listed), `@skills-dir`, `synced`, `enabled` from `enabledPlugins` and `defaultEnabled`; managed via the seam |
+| T-SKL-02 | S9 | nested namespacing `apps/web:deploy`; walk from `--cwd` to the toplevel |
+| T-SKL-03 | S9 | precedence managed > personal > project; command shadowed by skill |
+| T-SKL-04 | S9 | `managedBy` from stealth and commit manifests; `modified` |
+| T-SKL-05 | S9 | frontmatter not on line 1, bad YAML, unclosed within 64 KiB: listed with `W-SKILL-FRONTMATTER` |
+| T-SKL-06 | S9 | case clash, reserved names (`synced` not writable, `.trash` skipped, `anthropic-skills` warned), name characters |
+| T-SKL-07 | S9 | walk: depth, entry and time limits (`W-SCAN-TRUNCATED`), link loop via dev+ino, links leaving the root not followed, symlinked skill folder followed once with `linkedTo`, `I-SKILL-UNREADABLE` |
+| T-SKL-08 | S9 | `SKILL.md` limits: 256 KiB, invalid UTF-8 and UTF-16 BOM give `W-SKILL-ENCODING`; `hash` CRLF-insensitive, `rawHash` not |
+| T-SKL-09 | S9 | cost: env budget, settings fraction and cap, defaults; capped entries; `W-SKILL-BUDGET` |
+| T-SKL-10 | S9 | CLI read commands: `--json` documents, exit codes, `E-SKILL-NOT-FOUND`, `E-SKILL-AMBIGUOUS`; ESC/OSC and bidi in a description stripped in human output |
+| T-SKL-11 | S10 | move personal ↔ project: journal `done`, backup present, source gone |
+| T-SKL-12 | S10 | copy keeps raw bytes (CRLF file) and executable bit; tampered staging gives `E-SKILL-VERIFY` |
+| T-SKL-13 | S10 | disable/enable by override in both files; `name-only` restored; user edit in between kept with `W-OVERRIDE-CHANGED`; `W-SKILL-OVERRIDE-NAME-WIDE` |
+| T-SKL-14 | S10 | disable `--via archive` and enable from the archive |
+| T-SKL-15 | S10 | `restore` list and run; never overwrites; `E-RESTORE-UNKNOWN-RUN` |
+| T-SKL-16 | S10 | refusals: `E-SKILL-EXISTS` (fold key, frontmatter name, manifest name), `E-SKILL-MANAGED`, `E-SKILL-READONLY`, `E-SKILL-RESERVED-NAME`, `E-SKILL-OVERRIDE-UNSUPPORTED` |
+| T-SKL-17 | S10 | settings: comments, duplicate keys, big ints refused byte-identical; CRLF + BOM + 4-space file changes in one key only |
+| T-SKL-18 | S10 | crash injected after each journal state: next run converges to one copy plus a backup, no `.rulecast-tmp-*` left in `skills/` |
+| T-SKL-19 | S10 | `--dry-run` writes nothing (snapshot of home, repo and state) |
+| T-SKL-20 | S10 | source changed between plan and apply: `E-SKILL-PLAN-STALE` |
+| T-SKL-21 | S11 | known shapes: `Skill` tool_use, `<command-name>`, subagent files; set-aside copies skipped |
+| T-SKL-22 | S11 | unknown lines skipped and counted; over 20% gives `W-USAGE-FORMAT` |
+| T-SKL-23 | S11 | empty window; `--since` date (local midnight) and `Nd`; mtime skip; partial last line ignored |
+| T-SKL-24 | S11 | privacy canary in every text field: absent from stdout, stderr, `--json`, cache, errors and UI responses; names not in the inventory counted as `unknown` |
+| T-SKL-25 | S11 | a 50 MB line is discarded without raising memory above a fixed bound |
+| T-SKL-26 | S12 | `Host` `evil.test`, `localhost`, `[::1]`, missing: 421 |
+| T-SKL-27 | S12 | `Origin` null, missing, foreign: 403; `Sec-Fetch-Site` cross-site: 403; `OPTIONS` 405 without CORS headers; `text/plain` 415; body over 64 KiB 413 |
+| T-SKL-28 | S12 | bootstrap code single use and 120 s; token only in `X-Rulecast-Token`; cookie or query token refused |
+| T-SKL-29 | S12 | plans: reused, expired, other session, 21st plan; stale gives 409 |
+| T-SKL-30 | S12 | idle stop not reset without requests; hard stop; session invalid after exit |
+| T-SKL-31 | S10 | symlinked skill folder and a junction inside: `E-SKILL-LINK`; disable by override still works |
+| T-SKL-32 | S10 | source file held open (Windows): `E-SKILL-SOURCE-BUSY`, target rolled back |
+| T-SKL-33 | S10 | tracked source and tracked `settings.local.json`: `E-SKILL-TRACKED`; `--allow-tracked` gives `W-SKILL-TRACKED` |
+| T-SKL-34 | S10 | `E-SKILL-CWD`; `E-SKILL-LONG-PATH` (win32); `E-SKILL-TOO-LARGE` |
+| T-SKL-35 | S10 | `--replace` replaces whole folder with full backup; refused on a non-writable folder |
+| T-SKL-36 | S10 | `W-SKILL-OVERRIDE-MASKED`; `E-SETTINGS-BUSY` after 3 changing re-hashes; `W-SKILL-PROMOTE-SHADOWS` |
+| T-SKL-37 | S12 | launcher argv equals the expected array, `shell` false, URL regex enforced; no launch without `--open` |
+| T-SKL-38 | S12 | API fuzz: `../`, absolute, drive-letter and UNC values in every parameter give 400/404; fixture untouched |
+| T-SKL-39 | S12 | `<img onerror>` description is literal text in the DOM; full header set on every route |
+| T-SKL-40 | S12 | never served: settings content, transcripts, non-`SKILL.md` content; `SKILL.md` truncated at 256 KiB; busy port gives `E-UI-PORT` |
+| T-SKL-41 | C | purity and contract tests (§17.13); `sanitizeText` table; `RULECAST_TEST_GUARD` throws outside tmp |
+| T-SKL-42 | C | lock refresh: a live holder older than `staleMs` is not taken over; `sync` lock behaviour unchanged |
+
+### 17.15 Phases
+
+| Phase | Builds | Release |
+|---|---|---|
+| C | contract commit: §17.4 types, helpers, option tables, stubs, test helpers, build step | – |
+| S9 | discovery, resolve, `skills list` / `show` / `doctor` / `cost`, `--json` | 1.1.0 |
+| S10 | `move`, `copy`, `disable`, `enable`, `restore`, journal, settings edits | 1.2.0 |
+| S11 | `skills usage` (experimental) | 1.3.0 |
+| S12 | `rulecast ui` (experimental) | 1.4.0 |
+
+Phases are built in parallel against the contract; the owner cuts each release after integration, in order.
+`skills usage` and `ui` stay labelled experimental (stderr note in human mode, `experimental: true` in JSON) until a
+later release removes the label.
+
+### 17.16 Later (deferred, no flags now)
+
+`--allow-long-paths`; `--force-size`; `skills backups prune --older-than <d>` and a warning over 500 MB of backups;
+`--absolute-paths` with `~/`-relative paths by default in `--json` and the UI; `W-SETTINGS-LOCAL-VISIBLE` (needs the
+git-ignore question settled); incremental usage cache (byte offsets, parser version); evaluating `Skill(...)`
+permission rules in resolve; reading `SLASH_COMMAND_TOOL_CHAR_BUDGET` from settings `env` blocks; `--add-dir`
+modelling; per-project attribution of plugin install records; Codex `.agents/skills` as a second scanner; rules and
+agents in the UI.
+
+### 17.17 Open questions
+
+Only what is genuinely unverified; each needs a live test with an installed Claude Code before a phase relies on it.
+
+1. Does `skillOverrides` merge per key across settings files (S10, `effectiveOverride`; until then
+   `W-SKILL-OVERRIDE-MASKED` is reported conservatively)?
+2. Does one name entry hide same-named skills in both personal and project scope (S10)?
+3. Does Claude Code git-ignore `.claude/settings.local.json` on its own (S10; decides `W-SETTINGS-LOCAL-VISIBLE`)?
+4. Managed skills path `<managed dir>/.claude/skills/` is inferred from the skills page only (S9).
+5. The transcript format is undocumented; the shapes in §17.11 come from one machine (versions 2.1.260 to 2.1.345)
+   (S11).
+6. Namespacing and precedence of `.claude/skills` dirs between `--cwd` and the repo root, and of commands in
+   subfolders (S9; §17.5 step 2 is inferred).
+7. Which file `CLAUDE_CODE_PLUGIN_CACHE_DIR` relocates, and how project-scoped install records map to projects (S9).

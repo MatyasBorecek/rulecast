@@ -13,6 +13,7 @@ import { acquireLock, LockError } from "./lock.js";
 import type { Manifest, ManifestEntry } from "./manifest.js";
 import { MANIFEST_SCHEMA, ManifestError, manifestFingerprint, readManifest, removeManifest, writeManifest } from "./manifest.js";
 import { absolute } from "./paths.js";
+import { runId } from "./runid.js";
 import type { Plan, PlanEntry, PlanFlags } from "./plan.js";
 import { buildPlan } from "./plan.js";
 import type { RepoInfo } from "./repo.js";
@@ -125,9 +126,6 @@ export function sourceTreeHash(model: SourceModel): string {
   return `sha256:${h(items.map(([p, x]) => `${p}\0${x}`).join("\n"))}`;
 }
 
-function runId(): string {
-  return `${new Date().toISOString().replace(/[-:.]/g, "").replace("T", "T").slice(0, 18)}-${createHash("sha256").update(String(Math.random())).digest("hex").slice(0, 6)}`;
-}
 
 const parentsOf = (path: string): string[] => {
   const parts = path.split("/");

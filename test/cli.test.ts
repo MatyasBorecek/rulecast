@@ -22,8 +22,8 @@ async function run(...argv: string[]): Promise<Result> {
   return { code, out, err };
 }
 
-const COMMANDS = ["sync", "check", "init", "import"] as const;
-const minimal = (c: string): string[] => (c === "import" ? [c, "--to", "out"] : [c]);
+const COMMANDS = ["sync", "check", "init", "import", "skills", "ui"] as const;
+const minimal = (c: string): string[] => (c === "import" ? [c, "--to", "out"] : c === "skills" ? [c, "list"] : [c]);
 
 test("--version and -v print the plain semver", async () => {
   for (const flag of ["--version", "-v"]) {
@@ -54,6 +54,8 @@ test("each command has its own --help listing its flags", async () => {
     check: ["--source", "--adapters", "--mode", "--offline", "--strict", "--require-pinned"],
     init: ["--config-only", "--workspace", "--source"],
     import: ["--to", "--dry-run"],
+    skills: ["list", "show", "doctor", "cost", "move", "copy", "disable", "enable", "restore", "usage"],
+    ui: ["--port", "--open"],
   };
   for (const c of COMMANDS) {
     for (const h of ["--help", "-h"]) {

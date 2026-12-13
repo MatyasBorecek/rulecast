@@ -8,6 +8,10 @@ import { runImport } from "./import.js";
 import { runInit } from "./init.js";
 import { runSync } from "./sync.js";
 import { createDefaultRegistry } from "../adapters/index.js";
+import { runSkills } from "./skills/index.js";
+import { runUi } from "./ui.js";
+import { isSkillsError } from "../skills/errors.js";
+import { errDoc, jsonLine } from "../skills/envelope.js";
 
 /** Everything the CLI touches in the outside world, so tests can run it in-process. */
 export interface CliIo {
@@ -28,6 +32,8 @@ const PHASES: Record<CommandName, string> = {
   check: "S5" /* implemented */,
   init: "S3" /* implemented */,
   import: "S6" /* implemented */,
+  skills: "S9-S11",
+  ui: "S12",
 };
 
 /** Runs the CLI and returns the exit code. Never calls `process.exit` and never throws for user errors. */
@@ -39,21 +45,38 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       io.stdout(`${VERSION}\n`);
       return EXIT_OK;
     case "help":
-      io.stdout(parsed.command ? commandHelp(parsed.command) : topLevelHelp());
+      io.stdout(parsed.command ? commandHelp(parsed.command, parsed.sub) : topLevelHelp());
       return EXIT_OK;
-    case "usage-error":
+    case "usage-error": {
+      const skillsLike = parsed.command === "skills" || parsed.command === "ui";
       if (argv.includes("--json")) {
-        io.stdout(`${JSON.stringify({ schema: 1, ok: false, error: { code: "E-USAGE", message: parsed.message } })}\n`);
+        if (skillsLike) {
+          const name = parsed.command === "ui" ? "ui" : `skills${parsed.sub ? ` ${parsed.sub}` : ""}`;
+          io.stdout(jsonLine(errDoc(name, "E-USAGE", parsed.message)));
+        } else {
+          io.stdout(`${JSON.stringify({ schema: 1, ok: false, error: { code: "E-USAGE", message: parsed.message } })}\n`);
+        }
       }
-      io.stderr(`E-USAGE: ${parsed.message}\n${usageLine(parsed.command)}\nRun \`rulecast ${parsed.command ?? ""}${parsed.command ? " " : ""}--help\` for details.\n`);
+      const helpCmd = [parsed.command, parsed.sub, "--help"].filter(Boolean).join(" ");
+      io.stderr(`E-USAGE: ${parsed.message}\n${usageLine(parsed.command, parsed.sub)}\nRun \`rulecast ${helpCmd}\` for details.\n`);
       return EXIT_ERROR;
+    }
     case "run": {
       try {
         if (parsed.command === "sync") return await runSync(parsed, { ...io, registry: io.registry ?? createDefaultRegistry() });
         if (parsed.command === "check") return await runCheck(parsed, { ...io, registry: io.registry ?? createDefaultRegistry() });
         if (parsed.command === "init") return await runInit(parsed, io);
         if (parsed.command === "import") return await runImport(parsed, io);
+        if (parsed.command === "skills") return await runSkills(parsed, io);
+        if (parsed.command === "ui") return await runUi(parsed, io);
       } catch (err) {
+        if (isSkillsError(err)) {
+          // User-facing skills failure (E-NOT-IMPLEMENTED from a contract stub included): its own code, exit 2.
+          const name = parsed.command === "ui" ? "ui" : `skills ${parsed.sub ?? ""}`.trim();
+          if (parsed.global.json) io.stdout(jsonLine(errDoc(name, err.code, err.message, err.hint)));
+          io.stderr(`${err.code}: ${err.message}\n${err.hint ? `  hint: ${err.hint}\n` : ""}`);
+          return EXIT_ERROR;
+        }
         // An unexpected failure still honours the output contract: one JSON document under --json, exit 2.
         const message = err instanceof Error ? err.message : String(err);
         if (parsed.global.json) io.stdout(`${JSON.stringify({ schema: 1, ok: false, error: { code: "E-INTERNAL", message } })}\n`);

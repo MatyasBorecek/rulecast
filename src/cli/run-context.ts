@@ -1,11 +1,12 @@
 import { access, realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, relative, resolve } from "node:path";
 import type { AdapterRegistry } from "../adapter.js";
-import { ConfigError, findConfigUpwards, loadConsumerConfig, loadLocalConfig, mergeLayers, userConfigFile } from "../config/consumer.js";
+import { ConfigError, loadConsumerConfig, loadLocalConfig, mergeLayers, userConfigFile } from "../config/consumer.js";
+import { findConsumerFile } from "../config/locate.js";
 import type { ConsumerConfig, LayerSettings } from "../config/consumer.js";
 import type { Diagnostic } from "../diagnostics.js";
 import { formatDiagnostic } from "../diagnostics.js";
-import { discoverRepo, gitDirOf, TargetError } from "../engine/repo.js";
+import { discoverRepo, TargetError } from "../engine/repo.js";
 import { sourceTreeHash } from "../engine/sync.js";
 import type { SourceRecord, SyncRepoOptions } from "../engine/sync.js";
 import { collectTargets } from "../engine/targets.js";
@@ -57,23 +58,6 @@ function overlaySpec(overlayPath: string, repoRoot: string): string {
   const rel = relative(repoRoot, overlayPath);
   if (rel === "" || isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) return basename(overlayPath);
   return rel.split("\\").join("/");
-}
-
-async function findConsumerFile(cwd: string, explicit: string | undefined, hasExplicitTargets: boolean): Promise<{ file?: string; missing?: string }> {
-  if (explicit) {
-    const file = resolve(cwd, explicit);
-    return (await exists(file)) ? { file } : { missing: file };
-  }
-  const found = await findConfigUpwards(cwd, async (p) => (await exists(p)) && !(await exists(join(dirname(p), "rulecast.source.json"))));
-  if (found) return { file: found };
-  if (!hasExplicitTargets) {
-    const gitDir = await gitDirOf(cwd);
-    if (gitDir) {
-      const p = join(gitDir, "rulecast", "config.json");
-      if (await exists(p)) return { file: p };
-    }
-  }
-  return {};
 }
 
 /** What one target resolves to before the engine runs. */
