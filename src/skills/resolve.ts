@@ -3,7 +3,7 @@ import { foldKey } from "../engine/paths.js";
 import type { Diagnostic } from "../diagnostics.js";
 import { SkillsError } from "./errors.js";
 import type { Inventory, PosixPath, ResolveResult, ResolvedSkill, Scope, SkillEntry, SkillFinding, Visibility } from "./model.js";
-import { effectiveOverride } from "./settings.js";
+import { effectiveOverride } from "./overrides.js";
 
 const trim = (p: string): string => (p.length > 1 && !/^[A-Za-z]:\/$/.test(p) ? p.replace(/\/+$/, "") : p);
 const dirOf = (p: string): string => {

@@ -1260,8 +1260,8 @@ on Windows, macOS and Linux.
 
 ## 17. Skill inventory and management (S9–S12)
 
-Status: **decided 2026-12-13**, not implemented. This section is the spec the S9–S12 phases build from, in parallel,
-after one contract commit (§17.13). It extends rulecast from "cast skills into repos" to "see and tidy every skill on
+Status: **decided 2026-12-13**, built in S9–S12 and unreleased. This section is the spec the phases were built from, in
+parallel, after one contract commit (§17.13). It extends rulecast from "cast skills into repos" to "see and tidy every skill on
 this machine". Same rules as the rest of this document: clean-room, verified facts only; an unverified or inferred
 fact is labelled and never relied on silently. **§11 is unchanged**: everything here is a new command (`skills`,
 `ui`) with its own options; no existing command, flag, exit code or `--json` field changes meaning. The `--json`
@@ -1391,7 +1391,7 @@ Native paths exist only at the I/O boundary (`src/skills/paths.ts`).
 | `.enabled?` | plugin entries only: plugin enabled state (§17.3) |
 | `.description`, `.frontmatter` | parsed metadata; `{}` when absent or unparsable |
 | `.userInvocable`, `.modelInvocable` | from frontmatter (`user-invocable`, `disable-model-invocation`), before overrides |
-| `.listingChars`, `.listingCapped` | length of `description` + `when_to_use`, capped at the effective `skillListingMaxDescChars` (§17.5); whether it was cut |
+| `.listingChars`, `.listingCapped` | length of `description` + `when_to_use`, capped at the **default** cap of 1,536; whether it was cut. `list` and `doctor` (`W-SKILL-DESC-TRUNCATED`) use this stored value; `cost` recomputes it with the configured `skillListingMaxDescChars` (§17.5, §17.7) |
 | `.files[]` | `{path (relative), size, hash, rawHash}` |
 | `.bytes` | sum of sizes |
 | `.hash` | `skillTreeHash`: sorted `path NUL hashBytes(…)` lines, CRLF-insensitive for text; used for duplicate and drift detection only |
@@ -1522,12 +1522,15 @@ A blocked plan prints the `WriteDoc` with `ok:false` and `error` taken from its 
 (`budgetSource:"env"`, exact); else `skillListingBudgetFraction` (settings, else 0.01) × `--context` × 4
 (`budgetEstimated:true`, 4 characters per token). `maxDescChars` = `skillListingMaxDescChars` (settings, else 1,536).
 Only entries loaded at start count (nested-below-cwd and disabled plugins do not); `hidden` and `user-only` entries
-count 0. `tokens` = ceil(chars / 4), always an estimate. `cost` exits 0 even when over budget; `doctor` carries
+count 0; a `name-only` entry counts the length of its name (an assumption: the documentation fixes only `hidden` and
+`user-only` at 0). `tokens` = ceil(chars / 4), always an estimate. `cost` exits 0 even when over budget; `doctor` carries
 `W-SKILL-BUDGET`.
 
 ### 17.8 Diagnostic codes
 
-Codes are stable identifiers; the prefix is the severity. Existing codes (§3, §16) keep their meaning.
+Codes are stable identifiers; the prefix is the severity. Existing codes (§3, §16) keep their meaning, and some are
+reused as they are: `E-TARGET-MISSING`, `E-TARGET-NOT-ROOT` (a `--to` path that is no known repo, §17.6) and `E-LOCK`
+(lock contention, §17.9). `E-INTERNAL` (§11) covers unexpected failures.
 
 | Code | Sev. | Phase | Meaning |
 |---|---|---|---|
@@ -1577,14 +1580,38 @@ Codes are stable identifiers; the prefix is the severity. Existing codes (§3, �
 | `W-USAGE-FORMAT` | W | S11 | over 20% of candidate lines skipped: the transcript format probably changed |
 | `I-SKILL-DUPLICATE` | I | S9 | same name, identical `hash` in several places |
 | `I-SKILL-COMMAND-SHADOWED` | I | S9 | a command hidden by a skill of the same name |
-| `I-SKILL-SCOPE-UNKNOWN` | I | S9 | a scope with no documented location on this platform was skipped |
+| `I-SKILL-SCOPE-UNKNOWN` | I | S9 | a scope with no documented location on this platform was skipped. **Reserved, not emitted yet** |
 | `I-SKILL-UNREADABLE` | I | S9 | count of unreadable entries under one root |
 | `I-SKILL-HASH-SKIPPED` | I | S9 | tree over 100 MB, not hashed |
+| `I-SKILL-RECOVERED` | I | S10 | an interrupted run was rolled forward or back at the start of a write command (§17.9) |
 | `I-SKILL-UNTRACKED` | I | S10 | a copy into a stealth-mode repo created an untracked folder; hint: `rulecast import` + `sync` to share it |
 | `I-SETTINGS-RELOAD` | I | S10 | a settings file was written; an open `/skills` menu may overwrite it |
 | `I-USAGE-EXPERIMENTAL` | I | S11 | printed by every `usage` run |
 
 `doctor` may add a hint to run `claude plugin validate <dir>` on plugin findings; it never runs it.
+
+**UI HTTP codes.** These exist only in the `error.code` of API responses of `rulecast ui` (§17.12), never in CLI
+output; the statuses are what `src/ui/server.ts` and `src/ui/api.ts` send. The server's own checks run in the order
+Host, cross-site, method, Origin, target, route, token, body.
+
+| Code | HTTP | When |
+|---|---|---|
+| `E-UI-AUTH` | 401 | wrong start-up code, or a missing or wrong session token |
+| `E-UI-SESSION` | 403 | the start-up code was already used, or expired (120 s) |
+| `E-UI-HOST` | 421 | `Host` is not exactly `127.0.0.1:<port>` |
+| `E-UI-ORIGIN` | 403 | `Sec-Fetch-Site` is `cross-site` or `same-site`, or `Origin` is missing (non-GET) or foreign |
+| `E-UI-METHOD` | 405 | any method other than GET and POST, or the wrong method for a route |
+| `E-UI-MEDIA-TYPE` | 415 | a body that is not `application/json` |
+| `E-UI-TOO-LARGE` | 413 | a body over 64 KiB |
+| `E-UI-BAD-REQUEST` | 400 | bad request target, unknown field or query parameter, missing or invalid JSON body, path-like id |
+| `E-UI-NOT-FOUND` | 404 | unknown static path or API route |
+| `E-UI-PLAN-UNKNOWN` | 404 | the plan id is unknown, expired, already applied or belongs to another session |
+| `E-UI-STOPPED` | 503 | the UI has stopped |
+| `E-SKILL-BLOCKED` | 422 | fallback code of a blocked plan whose diagnostics carry no error code; normally the plan's first error code is used |
+
+A `SkillsError` raised inside the API is mapped by code: `E-SKILL-NOT-FOUND` and `E-RESTORE-UNKNOWN-RUN` 404;
+`E-SKILL-PLAN-STALE`, `E-SKILL-AMBIGUOUS`, `E-SKILL-SOURCE-BUSY`, `E-SETTINGS-BUSY` and `E-LOCK` 409;
+`E-NOT-IMPLEMENTED` 501; anything else 422. An unexpected error is `500 E-INTERNAL` with a generic message.
 
 ### 17.9 State directory, journal, backups, locks
 
@@ -1607,7 +1634,8 @@ Operations use the subset they need (copy: `planned → staged → committed →
 journal names its staging and trash dirs before creating them.
 
 **Recovery**: every write command (`move`, `copy`, `disable`, `enable`, `restore`, UI apply) first takes the lock
-and resolves every unfinished journal: before `committed`, roll back (remove staging, restore a trashed `--replace`
+and resolves every unfinished journal, except under `--dry-run`, which writes nothing at all (§17.10 rule 10) and so
+recovers nothing. Recovery that did something prints `I-SKILL-RECOVERED`. It runs as follows: before `committed`, roll back (remove staging, restore a trashed `--replace`
 target); at `committed` or later, roll forward. A `.rulecast-tmp-*` dir is deleted only when a journal names it.
 Failure: `E-SKILL-JOURNAL`, nothing else written.
 
@@ -1649,7 +1677,10 @@ Every rule applies to the CLI and to the UI, which call the same core.
 11. A plan stores a precondition for every path it touches: the source's `rawHash` (`tree`), the absence of the
     target compared by fold key (`absent`), and each settings file's byte hash (`file`). `applyPlan` takes the
     lock, runs recovery, re-checks every precondition and fails with `E-SKILL-PLAN-STALE` on any change. The CLI
-    re-checks too, although it plans and applies in one process.
+    re-checks too, although it plans and applies in one process. The planner (`plan.ts`) is pure; `checkPlan` adds what
+    needs the disk (precondition state, git tracking, the cwd, the target repo's manifest, the real settings files)
+    before a plan is shown or applied, and `--dry-run` stops after it. The skills lock is taken first, then the lock of
+    each touched repo.
 
 **Move protocol** (copy, archive, unarchive and restore are subsets)
 
@@ -1696,12 +1727,19 @@ Every rule applies to the CLI and to the UI, which call the same core.
 `skills usage` is labelled experimental: `I-USAGE-EXPERIMENTAL` on every run, `"experimental": true` in JSON.
 
 - **Sources**: `<claudeHome>/projects/*/*.jsonl` and `<claudeHome>/projects/*/<session>/subagents/*.jsonl`;
-  set-aside copies (`*.orphaned-*.jsonl`, `*.jsonl.superseded-*`) are skipped. Events: a `tool_use` with
-  `name:"Skill"` gives `input.skill` (`via:"tool"`); `<command-name>` in user text gives `via:"slash"`. The window is
+  set-aside copies (`*.orphaned-*.jsonl`, `*.jsonl.superseded-*`) and symlinks are skipped. Events: a `tool_use` with
+  `name:"Skill"` gives `input.skill` (`via:"tool"`); `<command-name>` in user text, never inside a `tool_result`, gives `via:"slash"`. The window is
   limited by Claude Code's `cleanupPeriodDays` (default 30); the report shows the oldest event it saw.
 - **Format instability**: the format is undocumented. The parser recognises known line shapes only, never throws,
-  and counts skipped lines; over 20% skipped among candidate lines gives `W-USAGE-FORMAT` and an empty-or-partial
-  report, never a wrong one. Parsing is fixture-driven and local to `usage.ts`.
+  and counts skipped lines; over 20% skipped gives `W-USAGE-FORMAT`. The ratio is skipped lines over all non-blank
+  lines read (`linesSkipped / linesRead`, blank lines count in neither), and it is not evaluated when no line was
+  read. The report is still printed (a partial one, never a wrong one). A line over 1 MiB counts as a read line and as
+  skipped. A file that cannot be opened or read is skipped entirely and counted in neither `filesRead` nor the line
+  counts. Parsing is fixture-driven and local to `usage.ts`.
+- **Diagnostics channel**: `I-USAGE-EXPERIMENTAL` and `W-USAGE-FORMAT` go to stderr only; the `--json` document carries
+  `experimental: true` and the counts, no diagnostics list. Exit stays 0.
+- **Known limit**: a resumed session that Claude Code copied into a new transcript file is counted twice (once per
+  file); rulecast does not deduplicate across files.
 - **Privacy by construction**: `parseTranscriptLine` returns only `UsageEvent` (`at`, `session` = 12 hex of sha256
   of the session id, `project` = basename of the line's `cwd`, `skill`, `via`); no other field leaves it. Lines are
   read with a bounded splitter: a line over 1 MiB is discarded without being buffered; the last partial line of a
@@ -1710,8 +1748,9 @@ Every rule applies to the CLI and to the UI, which call the same core.
   `node:net`, `node:http` nor `node:https` (purity test).
 - **Time**: a date-only `--since` is local midnight; `Nd` is N×24 h back; files with mtime before `--since` are
   skipped; JSON times are ISO UTC.
-- **`--cache`** stores, under `<cacheDir>/skills/`, only aggregated counts keyed by a hash of the file path with its
-  size and mtime (any change invalidates the file's entry); never names of unknown skills, text or raw ids. Its
+- **`--cache`** stores, in `<cacheDir>/skills/usage-cache.json`, only aggregated counts keyed by a hash of the file path
+  with its size and mtime (any change invalidates the file's entry); the cache is valid only for the same inventory
+  names and `--since`; never names of unknown skills, text or raw ids. Its
   format is internal.
 - `unused` lists inventory names with no event in the window.
 
@@ -1808,7 +1847,6 @@ C = the contract commit (before any phase). After it, only the owner edits a fil
 | `test/skills/{plan,apply,settings-write,cli-write}.test.ts` | S10 | |
 | `test/skills/usage.test.ts`, `test/fixtures/transcripts/` | S11 | |
 | `test/ui/{api,server,launch}.test.ts` | S12 | |
-| `docs/skills/<phase>.md`, `changes/<phase>.md` | phase | fragments only |
 
 Signatures are those of the contract stubs; a stub keeps its final signature and throws `notImplemented()`.
 
@@ -1819,9 +1857,8 @@ exit 2, so replacing stubs does not break it).
 
 **Parallel-build rules**
 
-1. Phases never edit contract-owned files, `README.md`, `CHANGELOG.md` or `docs/design.md`. Each writes
-   `docs/skills/<phase>.md` (behaviour, codes, README snippet) and `changes/<phase>.md` (changelog bullets); the
-   orchestrator folds them in after integration and deletes them. Neither directory is in `files`.
+1. Phases never edit contract-owned files, `README.md`, `CHANGELOG.md` or `docs/design.md`; the orchestrator folds
+   phase notes into them after integration.
 2. S10, S11 and S12 unit-test against `makeInventory`, never against S9's `discover`. Anything that needs another
    phase's real code (end-to-end CLI, UI over real discovery) uses `itest`, which skips unless `INTEGRATED` is true
    or `RULECAST_SKILLS_IT=1`.
@@ -1918,3 +1955,18 @@ Only what is genuinely unverified; each needs a live test with an installed Clau
 6. Namespacing and precedence of `.claude/skills` dirs between `--cwd` and the repo root, and of commands in
    subfolders (S9; §17.5 step 2 is inferred).
 7. Which file `CLAUDE_CODE_PLUGIN_CACHE_DIR` relocates, and how project-scoped install records map to projects (S9).
+
+### 17.18 Differences from §§1–16
+
+Deliberate deviations of the skills commands from the conventions above; everything else follows §§1–16.
+
+- **Absolute paths.** `skills` JSON documents (and the UI) carry absolute POSIX-style paths, where §2 uses paths
+  relative to the repo root (§17.4: an inventory spans the home dir, so there is no single root).
+- **Envelope.** `skills` and `ui` documents use `{schema, ok, command, data|error}` (§17.7), not the flat shapes of §11
+  (`sync`, `check`, `init`, `import`). A usage error under `--json` is an error envelope as well.
+- **`skills doctor` exits 1** on an error finding (and on a warning with `--strict`). §11 reserves 1 for `check`
+  drift; no other skills command exits 1 (§17.6).
+- **Backups live in `<state>`**, i.e. `<state>/skills/runs/<run-id>/backup/` (§17.9), not in `<git-dir>/rulecast/backup/`
+  as §5 and §11.1 do: skills span repos and the home dir, and nothing of the state lives in a repo.
+- **`--dry-run`** on the skills write commands is their own option (§17.6); like §11 it writes nothing, and a blocked
+  plan still exits 2.

@@ -1,8 +1,10 @@
 // Unit tests of the implemented contract modules: env, paths, hash, text, envelope, errors, runid, locate, lock refresh.
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { findConsumerFile } from "../../src/config/locate.js";
 import { acquireLock, LockError } from "../../src/engine/lock.js";
@@ -224,4 +226,62 @@ test("T-SKL-42 without refreshMs an old lock is stale and taken over (sync behav
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// Every diagnostic code that a skills module can emit is declared (design §17.8).
+
+/** Pre-§17 codes (§§1-16) and HTTP-only codes of the UI (§17.8); everything else must be in SKILLS_CODES. */
+const CODE_ALLOWLIST: ReadonlySet<string> = new Set([
+  // reused from §§1-16
+  "E-CONFIG-BAD-VALUE",
+  "E-CONFIG-READ",
+  "E-FM-UNCLOSED",
+  "E-INTERNAL",
+  "E-LOCK",
+  "E-TARGET-MISSING",
+  "E-TARGET-NOT-ROOT",
+  // HTTP-only codes of the local UI
+  "E-SKILL-BLOCKED",
+  "E-UI-AUTH",
+  "E-UI-BAD-REQUEST",
+  "E-UI-HOST",
+  "E-UI-MEDIA-TYPE",
+  "E-UI-METHOD",
+  "E-UI-NOT-FOUND",
+  "E-UI-ORIGIN",
+  "E-UI-PLAN-UNKNOWN",
+  "E-UI-SESSION",
+  "E-UI-STOPPED",
+  "E-UI-TOO-LARGE",
+]);
+
+function sourceFiles(abs: string): string[] {
+  if (statSync(abs).isFile()) return [abs];
+  const out: string[] = [];
+  for (const e of readdirSync(abs, { withFileTypes: true })) {
+    const p = join(abs, e.name);
+    if (e.isDirectory()) out.push(...sourceFiles(p));
+    else if (e.name.endsWith(".ts")) out.push(p);
+  }
+  return out;
+}
+
+test("every code literal in the skills sources is declared in SKILLS_CODES or explicitly allowlisted", () => {
+  const src = fileURLToPath(new URL("../../src/", import.meta.url));
+  const declared = new Set<string>(SKILLS_CODES);
+  const found = new Map<string, string>();
+  for (const rel of ["skills", "cli/skills", "ui", "cli/ui.ts"]) {
+    for (const file of sourceFiles(join(src, ...rel.split("/")))) {
+      const text = readFileSync(file, "utf8");
+      for (const m of text.matchAll(/["'`][^"'`\n]*?(\b[EWI]-[A-Z0-9-]+\b)/g)) {
+        const code = (m[1] as string).replace(/-+$/, "");
+        if (!found.has(code)) found.set(code, file);
+      }
+    }
+  }
+  assert.ok(found.size > 40, "the scan finds the codes");
+  for (const [code, file] of found) {
+    assert.ok(declared.has(code) || CODE_ALLOWLIST.has(code), `${code} (in ${file}) is neither in SKILLS_CODES nor in the allowlist`);
+  }
+  for (const code of CODE_ALLOWLIST) assert.ok(!declared.has(code), `${code} is declared; drop it from the allowlist`);
 });

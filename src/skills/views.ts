@@ -2,7 +2,7 @@
 import type { Inventory, ListDoc, ListedSkill, ResolveResult, ShowDoc, SkillEntry } from "./model.js";
 import { foldKey } from "../engine/paths.js";
 import { findEntry, groupOf, repoOfCwd, visibilityOf } from "./resolve.js";
-import { effectiveOverride } from "./settings.js";
+import { effectiveOverride } from "./overrides.js";
 
 const SCOPE_RANK = { managed: 0, personal: 1, project: 2, plugin: 3 } as const;
 
