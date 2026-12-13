@@ -7,9 +7,10 @@ import { fileURLToPath } from "node:url";
 
 const SRC = fileURLToPath(new URL("../../src/", import.meta.url));
 
+/** Module specifiers a file loads at run time; `import type` / `export type` lines are erased by the compiler and do not count. */
 function imports(rel: string): string[] {
   const text = readFileSync(join(SRC, ...rel.split("/")), "utf8");
-  return [...text.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s+["']([^"']+)["']/gm), ...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)].map(
+  return [...text.matchAll(/^\s*(?:import|export)\b(?!\s+type\b)[^;]*?\bfrom\s+["']([^"']+)["']/gm), ...text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)].map(
     (m) => m[1] as string,
   );
 }
