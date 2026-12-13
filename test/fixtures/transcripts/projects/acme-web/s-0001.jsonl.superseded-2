@@ -1,0 +1,1 @@
+{"type":"assistant","uuid":"o-1","sessionId":"s-0001","timestamp":"2026-12-08T09:30:00.000Z","cwd":"C:\\work\\acme-web","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"deploy"}}]}}
