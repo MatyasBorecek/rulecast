@@ -1,10 +1,12 @@
 // S12: the local UI server over HTTP (in-process, port 0, fake core, injected clock).
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import type { Stats } from "node:fs";
+import { access, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import type { IncomingHttpHeaders } from "node:http";
-import { createServer as createNetServer } from "node:net";
+import { connect, createServer as createNetServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -17,7 +19,7 @@ import { SKILLS_SCHEMA } from "../../src/skills/model.js";
 import type { DiscoverOptions, Inventory, PlanAction, SkillEntry, SkillPlan } from "../../src/skills/model.js";
 import { SKILL_MD_MAX_BYTES } from "../../src/ui/api.js";
 import type { UiCore } from "../../src/ui/api.js";
-import { readSkillMd, SECURITY_HEADERS, startUiServer } from "../../src/ui/server.js";
+import { readSkillMd, sameFile, SECURITY_HEADERS, startUiServer } from "../../src/ui/server.js";
 import type { StopReason, UiServer } from "../../src/ui/server.js";
 import { itest, makeEntry, makeInventory, posixOf, skillMd, tmpSkillsEnv } from "../helpers/skills.js";
 import type { TmpSkillsEnv } from "../helpers/skills.js";
@@ -152,6 +154,7 @@ function fakeCore(inv: Inventory, counter: { writes: number }): UiCore {
     planDisable: (_i, e, _h, ctx) => plan("disable", e, ctx.runId),
     planEnable: (_i, e, _h, ctx) => plan("enable", e, ctx.runId),
     planRestore: (_j, ctx) => plan("restore", "", ctx.runId),
+    checkPlan: async (p) => p,
     applyPlan: async (p) => {
       counter.writes++;
       return { schema: SKILLS_SCHEMA, planId: p.id, runId: p.runId, ok: true, done: 0, journal: "/tmp/j.json", diagnostics: [] };
@@ -260,6 +263,46 @@ describe("S12 server", () => {
     assert.equal(bigChunked.status, 413);
     const sessionBig = await c.raw("/api/session", { method: "POST", headers: { origin: c.origin, "content-type": "application/json" }, body: huge });
     assert.ok(sessionBig.status === 413 || sessionBig.status === 403, `session body ${sessionBig.status}`);
+    assert.equal(counter.writes, 0);
+  });
+
+  it("T-SKL-27 an oversized body gets 413 with Connection: close, and the socket is closed", async () => {
+    const s = await start();
+    const c = client(s);
+    assert.equal((await c.session()).status, 200);
+    const raw = await new Promise<{ text: string; closed: boolean }>((resolve, reject) => {
+      const sock = connect(s.port, "127.0.0.1");
+      let text = "";
+      const timer = setTimeout(() => {
+        sock.destroy();
+        resolve({ text, closed: false });
+      }, 5000);
+      sock.on("data", (d: Buffer) => (text += d.toString("utf8")));
+      sock.on("error", () => {});
+      sock.on("close", () => {
+        clearTimeout(timer);
+        resolve({ text, closed: true });
+      });
+      sock.on("connect", () => {
+        // Announces 10 MB and sends only the start: the server must answer and hang up, not wait for the rest.
+        sock.write(
+          [
+            "POST /api/plan HTTP/1.1",
+            `Host: 127.0.0.1:${s.port}`,
+            `Origin: ${c.origin}`,
+            "Content-Type: application/json",
+            `x-rulecast-token: ${c.token}`,
+            "Content-Length: 10000000",
+            "",
+            '{"action":"move","pad":"',
+          ].join("\r\n"),
+        );
+      });
+      sock.on("timeout", () => reject(new Error("timeout")));
+    });
+    assert.match(raw.text, /^HTTP\/1\.1 413 /);
+    assert.match(raw.text, /\r\nconnection: close\r\n/i);
+    assert.equal(raw.closed, true, "the server closed the connection");
     assert.equal(counter.writes, 0);
   });
 
@@ -475,6 +518,8 @@ describe("S12 server", () => {
       h: (tag: string, props?: Record<string, unknown>, children?: unknown) => unknown;
       render: (d: unknown, desc: unknown) => FakeNode;
       lineDiff: (a: string, b: string) => Array<{ op: string; text: string }>;
+      fieldShown: (action: string, field: string) => boolean;
+      table: (cols: string[], rows: unknown[][]) => { tag: string; props: Record<string, unknown> };
     };
     const evil = "<img src=x onerror=alert(1)>";
     const node = ui.render(
@@ -492,6 +537,29 @@ describe("S12 server", () => {
       Array.from(ui.lineDiff("a\nb\nc", "a\nc\nd"), (l) => l.op + l.text),
       [" a", "-b", " c", "+d"],
     );
+    // The Change form shows only the fields an action uses.
+    const shown = (a: string) => ["to", "in", "via", "replace", "allowTracked"].filter((f) => ui.fieldShown(a, f));
+    assert.deepEqual(shown("move"), ["to", "replace", "allowTracked"]);
+    assert.deepEqual(shown("copy"), ["to", "replace", "allowTracked"]);
+    assert.deepEqual(shown("disable"), ["in", "via", "allowTracked"]);
+    assert.deepEqual(shown("enable"), ["in", "allowTracked"]);
+    // Tables sit in their own scroll box, so a narrow window never scrolls the page sideways.
+    const tbl = ui.table(["a"], [["b"]]);
+    assert.equal(tbl.tag, "div");
+    assert.equal(tbl.props["class"], "table-wrap");
+    const css = await readFile(new URL("style.css", STATIC_DIR), "utf8");
+    assert.match(css, /\.table-wrap\s*\{[^}]*overflow-x:\s*auto/);
+    assert.match(css, /\[hidden\]\s*\{\s*display:\s*none/);
+  });
+
+  it("T-SKL-40 sameFile compares dev/ino, and size/mtime where ino is 0", () => {
+    const st = (o: Partial<Stats>) => ({ dev: 1, ino: 2, size: 10, mtimeMs: 5, ...o }) as Stats;
+    assert.equal(sameFile(st({}), st({})), true);
+    assert.equal(sameFile(st({}), st({ ino: 3 })), false, "another file");
+    assert.equal(sameFile(st({}), st({ dev: 9 })), false, "another device");
+    assert.equal(sameFile(st({ ino: 0 }), st({ ino: 0 })), true);
+    assert.equal(sameFile(st({ ino: 0 }), st({ ino: 0, size: 11 })), false, "no inode: size decides");
+    assert.equal(sameFile(st({ ino: 0 }), st({ ino: 0, mtimeMs: 6 })), false, "no inode: mtime decides");
   });
 
   it("T-SKL-40 only SKILL.md is served, cut at 256 KiB; never settings or transcripts", async () => {
@@ -641,6 +709,181 @@ describe("S12 server over the real core", () => {
       assert.equal((await c.post("/api/apply", { planId: p.id, fingerprint: p.fingerprint })).status, 404);
       await c.post("/api/shutdown", {});
       assert.equal(await done, 0);
+    } finally {
+      await live?.close();
+      await t.cleanup();
+    }
+  });
+});
+
+const hasGit = (() => {
+  try {
+    execFileSync("git", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+const exists = (p: string) => access(p).then(() => true, () => false);
+
+/** Starts `rulecast ui` over the real core in `cwd`, with a session; stderr is collected. */
+async function launchUi(t: TmpSkillsEnv, cwd: string) {
+  let server: UiServer | undefined;
+  const io = { stderr: "" };
+  const done = runUiWith(parseCommandLine(["ui"]) as Run, { stdout: () => {}, stderr: (s) => (io.stderr += s), cwd, env: t.env }, {
+    handleSignals: false,
+    open: async () => false,
+    onStarted: (s) => (server = s),
+  });
+  server = await started(done, () => server);
+  const c = client(server);
+  assert.equal((await c.session()).status, 200);
+  const skillId = async (name: string) => {
+    const list = await c.get("/api/inventory");
+    const hit = (list.json?.data as { skills: Array<{ name: string; id: string }> }).skills.find((s) => s.name === name);
+    assert.ok(hit, `${name} is listed`);
+    return hit.id;
+  };
+  const plan = async (body: Record<string, unknown>) => {
+    const r = await c.post("/api/plan", body);
+    assert.equal(r.status, 200, r.text);
+    return (r.json?.data as { plan: SkillPlan }).plan;
+  };
+  const apply = (p: SkillPlan) => c.post("/api/apply", { planId: p.id, fingerprint: p.fingerprint });
+  return { server, done, io, c, skillId, plan, apply };
+}
+
+const codesOf = (p: SkillPlan) => p.diagnostics.map((d) => d.code);
+const overrideIn = async (file: string, name: string) =>
+  ((JSON.parse(await readFile(file, "utf8")) as { skillOverrides?: Record<string, string> }).skillOverrides ?? {})[name];
+
+describe("S12 server over the real core: checked plans", () => {
+  itest("a git-tracked skill folder or settings.local.json blocks the plan; allowTracked applies it", async (ctx) => {
+    if (!hasGit) return ctx.skip("git not available");
+    const t = await tmpSkillsEnv();
+    let live: UiServer | undefined;
+    try {
+      const repo = join(t.root, "work", "acme-web");
+      const srcN = join(repo, ".claude", "skills", "deploy");
+      const localN = join(repo, ".claude", "settings.local.json");
+      await mkdir(srcN, { recursive: true });
+      await writeFile(join(srcN, "SKILL.md"), skillMd("deploy", "Deploys acme-web."));
+      await writeFile(localN, "{}\n");
+      execFileSync("git", ["init", "-q"], { cwd: repo, stdio: "ignore" });
+      execFileSync("git", ["add", "."], { cwd: repo, stdio: "ignore" });
+
+      const ui = await launchUi(t, repo);
+      live = ui.server;
+      assert.match(ui.io.stderr, /session established/);
+      const id = await ui.skillId("deploy");
+
+      const mv = await ui.plan({ action: "move", entry: id, to: { scope: "personal" } });
+      assert.equal(mv.blocked, true);
+      assert.ok(codesOf(mv).includes("E-SKILL-TRACKED"), JSON.stringify(mv.diagnostics));
+      const refused = await ui.apply(mv);
+      assert.equal(refused.status, 422);
+      assert.equal(refused.json?.error?.code, "E-SKILL-TRACKED");
+
+      const off = await ui.plan({ action: "disable", entry: id, in: "project" });
+      assert.ok(codesOf(off).includes("E-SKILL-TRACKED"), JSON.stringify(off.diagnostics));
+      assert.equal((await ui.apply(off)).status, 422);
+      assert.equal(await readFile(localN, "utf8"), "{}\n", "the tracked settings file is untouched");
+      assert.ok(await exists(join(srcN, "SKILL.md")), "nothing was moved");
+      assert.equal(await exists(join(t.claudeHome, "skills", "deploy")), false);
+
+      const allowed = await ui.plan({ action: "move", entry: id, to: { scope: "personal" }, allowTracked: true });
+      assert.equal(allowed.blocked, false, JSON.stringify(allowed.diagnostics));
+      assert.ok(codesOf(allowed).includes("W-SKILL-TRACKED"));
+      const applied = await ui.apply(allowed);
+      assert.equal(applied.status, 200, applied.text);
+      assert.ok(await exists(join(t.claudeHome, "skills", "deploy", "SKILL.md")));
+      assert.equal(await exists(srcN), false);
+    } finally {
+      await live?.close();
+      await t.cleanup();
+    }
+  });
+
+  itest("disable then enable puts a name-only override back", async () => {
+    const t = await tmpSkillsEnv();
+    let live: UiServer | undefined;
+    try {
+      const settingsN = join(t.claudeHome, "settings.json");
+      await mkdir(join(t.claudeHome, "skills", "deploy"), { recursive: true });
+      await writeFile(join(t.claudeHome, "skills", "deploy", "SKILL.md"), skillMd("deploy", "Deploys acme-web."));
+      await writeFile(settingsN, `${JSON.stringify({ skillOverrides: { deploy: "name-only" } }, null, 2)}\n`);
+      const ui = await launchUi(t, t.root);
+      live = ui.server;
+      const id = await ui.skillId("deploy");
+
+      const off = await ui.plan({ action: "disable", entry: id, in: "personal" });
+      assert.equal(off.blocked, false, JSON.stringify(off.diagnostics));
+      assert.equal((await ui.apply(off)).status, 200);
+      assert.equal(await overrideIn(settingsN, "deploy"), "off");
+
+      const on = await ui.plan({ action: "enable", entry: id, in: "personal" });
+      assert.equal(on.blocked, false, JSON.stringify(on.diagnostics));
+      const r = await ui.apply(on);
+      assert.equal(r.status, 200, r.text);
+      assert.equal(await overrideIn(settingsN, "deploy"), "name-only");
+    } finally {
+      await live?.close();
+      await t.cleanup();
+    }
+  });
+
+  itest("a settings file edited between plan and apply gives 409 and keeps the edit", async () => {
+    const t = await tmpSkillsEnv();
+    let live: UiServer | undefined;
+    try {
+      const settingsN = join(t.claudeHome, "settings.json");
+      await mkdir(join(t.claudeHome, "skills", "deploy"), { recursive: true });
+      await writeFile(join(t.claudeHome, "skills", "deploy", "SKILL.md"), skillMd("deploy", "Deploys acme-web."));
+      await writeFile(settingsN, `${JSON.stringify({ theme: "light" }, null, 2)}\n`);
+      const ui = await launchUi(t, t.root);
+      live = ui.server;
+      const id = await ui.skillId("deploy");
+
+      const off = await ui.plan({ action: "disable", entry: id });
+      assert.equal(off.blocked, false, JSON.stringify(off.diagnostics));
+      const edited = `${JSON.stringify({ theme: "dark" }, null, 2)}\n`;
+      await writeFile(settingsN, edited);
+      const r = await ui.apply(off);
+      assert.equal(r.status, 409, r.text);
+      assert.equal(r.json?.error?.code, "E-SKILL-PLAN-STALE");
+      assert.equal(await readFile(settingsN, "utf8"), edited, "the user's edit survives");
+    } finally {
+      await live?.close();
+      await t.cleanup();
+    }
+  });
+
+  itest("restoring a run leaves an override the user changed afterwards alone", async () => {
+    const t = await tmpSkillsEnv();
+    let live: UiServer | undefined;
+    try {
+      const settingsN = join(t.claudeHome, "settings.json");
+      await mkdir(join(t.claudeHome, "skills", "deploy"), { recursive: true });
+      await writeFile(join(t.claudeHome, "skills", "deploy", "SKILL.md"), skillMd("deploy", "Deploys acme-web."));
+      const ui = await launchUi(t, t.root);
+      live = ui.server;
+      const id = await ui.skillId("deploy");
+
+      const off = await ui.plan({ action: "disable", entry: id, in: "personal" });
+      const applied = await ui.apply(off);
+      assert.equal(applied.status, 200, applied.text);
+      const runId = (applied.json?.data as { result: { runId: string } }).result.runId;
+      assert.equal(await overrideIn(settingsN, "deploy"), "off");
+
+      const userText = `${JSON.stringify({ skillOverrides: { deploy: "user-invocable-only" } }, null, 2)}\n`;
+      await writeFile(settingsN, userText);
+      const back = await ui.plan({ action: "restore", runId });
+      assert.ok(codesOf(back).includes("W-OVERRIDE-CHANGED"), JSON.stringify(back.diagnostics));
+      assert.equal(back.blocked, false);
+      const r = await ui.apply(back);
+      assert.equal(r.status, 200, r.text);
+      assert.equal(await readFile(settingsN, "utf8"), userText, "the user's value stays");
     } finally {
       await live?.close();
       await t.cleanup();

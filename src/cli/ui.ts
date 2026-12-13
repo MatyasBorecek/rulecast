@@ -1,6 +1,7 @@
 // Owner: S12. `rulecast ui`: starts the local UI server over the real skills core (design §17.12).
+import { resolve as resolvePath } from "node:path";
 import { runId } from "../engine/runid.js";
-import { applyPlan } from "../skills/apply.js";
+import { applyPlan, checkPlan } from "../skills/apply.js";
 import { cost } from "../skills/cost.js";
 import { discover } from "../skills/discover.js";
 import { doctor } from "../skills/doctor.js";
@@ -38,6 +39,7 @@ export function realCore(): UiCore {
     planDisable,
     planEnable,
     planRestore,
+    checkPlan,
     applyPlan,
     readSkillMd,
     newRunId: () => runId(),
@@ -76,7 +78,13 @@ export async function runUiWith(parsed: Run, io: CliIo, overrides: Partial<UiRun
   const { env, opts } = await rt.context(parsed, io);
 
   // A busy port is a SkillsError (`E-UI-PORT`): main prints it and exits 2.
-  const server = await startUiServer({ port, deps: { env, discoverOpts: opts, core: rt.core, processEnv: io.env } });
+  // `E-SKILL-CWD` guards the same directories as the CLI: the start folder and the process cwd.
+  const cwds = [...new Set([resolvePath(io.cwd), process.cwd()])];
+  const server = await startUiServer({
+    port,
+    deps: { env, discoverOpts: opts, core: rt.core, processEnv: io.env, cwds },
+    log: (line) => io.stderr(`${line}\n`),
+  });
   const doc: UiDoc = { url: server.url, port: server.port };
   if (json) io.stdout(jsonLine(okDoc("ui", doc)));
   if (!parsed.global.quiet) io.stderr("rulecast ui is experimental. It serves 127.0.0.1 only; stop it with Ctrl+C.\n");

@@ -99,15 +99,32 @@
     return d.code + ": " + d.message + (d.path ? " (" + d.path + ")" : "") + (d.hint ? " - hint: " + d.hint : "");
   }
 
-  /** Description of a table: `cols` header strings, `rows` arrays of cells (strings or descriptions). */
+  /**
+   * Description of a table: `cols` header strings, `rows` arrays of cells (strings or descriptions). The table sits in
+   * its own scroll container, so a wide table never makes the page scroll sideways.
+   */
   function table(cols, rows) {
-    return h("table", {}, [
+    return h("div", { class: "table-wrap" }, h("table", {}, [
       h("thead", {}, h("tr", {}, cols.map(function (c) { return h("th", {}, c); }))),
       h("tbody", {}, rows.map(function (r) { return h("tr", {}, r.map(function (c) { return h("td", {}, c); })); })),
-    ]);
+    ]));
   }
 
-  var helpers = { h: h, render: render, mount: mount, lineDiff: lineDiff, stepText: stepText, diagText: diagText, table: table };
+  /** Form fields each action uses; "allowTracked" is shown for every action. */
+  var ACTION_FIELDS = {
+    move: ["to", "replace"],
+    copy: ["to", "replace"],
+    disable: ["in", "via"],
+    enable: ["in"],
+  };
+
+  /** Whether the field `name` belongs on the Change form for `action`. */
+  function fieldShown(action, name) {
+    if (name === "allowTracked") return true;
+    return (ACTION_FIELDS[action] || []).indexOf(name) !== -1;
+  }
+
+  var helpers = { h: h, render: render, mount: mount, lineDiff: lineDiff, stepText: stepText, diagText: diagText, table: table, fieldShown: fieldShown };
   root.RulecastUi = helpers;
 
   if (typeof document === "undefined" || typeof window === "undefined" || !document.getElementById("app")) return;
@@ -213,9 +230,10 @@
     }, fail);
   }
 
-  function viewSkill(id) {
-    show(h("p", {}, "Loading..."));
-    api("GET", q("/api/skills/" + id, { repo: state.repo })).then(function (doc) {
+  /** Skill detail; `notice` (optional) is shown in the plan box, e.g. the result of an apply. */
+  function viewSkill(id, notice) {
+    if (!notice) show(h("p", {}, "Loading..."));
+    return api("GET", q("/api/skills/" + id, { repo: state.repo })).then(function (doc) {
       var w = doc.winner;
       var mdBox = h("pre", { class: "md", id: "md" });
       var copies = [w].concat(doc.shadowed);
@@ -243,6 +261,8 @@
         h("div", { id: "plan" }),
         mdBox,
       ]);
+      syncFields(document.querySelector("form.actions"));
+      if (notice) mount(document, planBox(), notice);
     }, fail);
   }
 
@@ -262,6 +282,16 @@
     }, fail);
   }
 
+  /** Shows only the fields the selected action uses (each field's label has class `f-<name>`). */
+  function syncFields(form) {
+    if (!form) return;
+    var action = form.elements.action.value;
+    ["to", "in", "via", "replace", "allowTracked"].forEach(function (name) {
+      var label = form.querySelector(".f-" + name);
+      if (label) label.hidden = !fieldShown(action, name);
+    });
+  }
+
   function actionForm(entry) {
     var targets = [h("option", { value: "personal" }, "personal (~/.claude/skills)")].concat(state.repos.map(function (r) {
       return h("option", { value: "project:" + r.id }, "project: " + r.root);
@@ -270,23 +300,28 @@
       ev.preventDefault();
       var f = ev.target;
       var action = f.elements.action.value;
-      var body = { action: action, entry: entry.id, replace: f.elements.replace.checked, allowTracked: f.elements.allowTracked.checked };
+      var body = { action: action, entry: entry.id, allowTracked: f.elements.allowTracked.checked };
       if (action === "move" || action === "copy") {
         var to = f.elements.to.value;
         body.to = to === "personal" ? { scope: "personal" } : { scope: "project", repo: to.slice("project:".length) };
+        body.replace = f.elements.replace.checked;
       } else {
-        body["in"] = f.elements["in"].value;
+        if (f.elements["in"].value) body["in"] = f.elements["in"].value;
         if (action === "disable") body.via = f.elements.via.value;
       }
-      planAndConfirm(body);
-    } }, [
+      planAndConfirm(body, function (notice) { return viewSkill(entry.id, notice); });
+    }, onChange: function (ev) { if (ev.target && ev.target.name === "action") syncFields(ev.currentTarget); } }, [
       h("h3", {}, "Change"),
       h("label", {}, ["Action ", h("select", { name: "action" }, ["move", "copy", "disable", "enable"].map(function (a) { return h("option", { value: a }, a); }))]),
-      h("label", {}, ["To ", h("select", { name: "to" }, targets)]),
-      h("label", {}, ["In ", h("select", { name: "in" }, [h("option", { value: "personal" }, "personal"), h("option", { value: "project" }, "project")])]),
-      h("label", {}, ["Via ", h("select", { name: "via" }, [h("option", { value: "override" }, "override"), h("option", { value: "archive" }, "archive")])]),
-      h("label", {}, [h("input", { type: "checkbox", name: "replace" }), " replace"]),
-      h("label", {}, [h("input", { type: "checkbox", name: "allowTracked" }), " allow git-tracked files"]),
+      h("label", { class: "f-to" }, ["To ", h("select", { name: "to" }, targets)]),
+      h("label", { class: "f-in" }, ["In ", h("select", { name: "in" }, [
+        h("option", { value: "" }, entry.repo ? "default (project)" : "default (personal)"),
+        h("option", { value: "personal" }, "personal"),
+        h("option", { value: "project" }, "project"),
+      ])]),
+      h("label", { class: "f-via" }, ["Via ", h("select", { name: "via" }, [h("option", { value: "override" }, "override"), h("option", { value: "archive" }, "archive")])]),
+      h("label", { class: "f-replace" }, [h("input", { type: "checkbox", name: "replace" }), " replace"]),
+      h("label", { class: "f-allowTracked" }, [h("input", { type: "checkbox", name: "allowTracked" }), " allow git-tracked files"]),
       h("button", { type: "submit" }, "Plan"),
       h("p", { class: "muted" }, "Planning writes nothing. You see the plan and confirm it before anything changes."),
     ]);
@@ -299,7 +334,8 @@
     return document.getElementById("plan") || app;
   }
 
-  function planAndConfirm(body) {
+  /** Plans `body`, shows the plan, applies it on confirm; `refresh(notice)` re-renders the view after an apply. */
+  function planAndConfirm(body, refresh) {
     setStatus("Planning...");
     api("POST", "/api/plan", body).then(function (doc) {
       setStatus("");
@@ -308,19 +344,25 @@
         h("h3", {}, "Plan: " + plan.action + (plan.blocked ? " (blocked)" : "")),
         h("ol", {}, plan.steps.map(function (s) { return h("li", {}, stepText(s)); })),
         plan.diagnostics.length ? h("ul", { class: "diags" }, plan.diagnostics.map(function (d) { return h("li", { class: d.severity }, diagText(d)); })) : null,
-        h("button", { type: "button", class: "danger", disabled: plan.blocked, onClick: function () { apply(plan); } }, "Apply this plan"),
+        h("button", { type: "button", class: "danger", disabled: plan.blocked, onClick: function () { apply(plan, refresh); } }, "Apply this plan"),
         h("button", { type: "button", onClick: function () { mount(document, planBox(), []); } }, "Discard"),
       ]);
     }, fail);
   }
 
-  function apply(plan) {
+  function apply(plan, refresh) {
     setStatus("Applying...");
     call("POST", "/api/apply", { planId: plan.id, fingerprint: plan.fingerprint }).then(function (r) {
       var doc = r.doc;
       if (doc && doc.ok) {
-        setStatus("Done: " + doc.data.result.done + " step(s). Run " + doc.data.result.runId + ".");
-        mount(document, planBox(), h("p", {}, "Applied. The backup run id is " + doc.data.result.runId + "."));
+        var result = doc.data.result;
+        var notice = result
+          ? h("p", {}, "Applied. The backup run id is " + result.runId + ".")
+          : h("p", {}, "Nothing to do; nothing was written.");
+        setStatus(result ? "Done: " + result.done + " step(s). Run " + result.runId + "." : "Nothing to do.");
+        // Show the state after the change (visibility, override, copies), keeping the notice visible.
+        if (refresh) refresh(notice);
+        else mount(document, planBox(), notice);
       } else {
         fail(new Error(doc && doc.error ? doc.error.code + ": " + doc.error.message : "HTTP " + r.status));
       }
@@ -374,16 +416,17 @@
     }, fail);
   }
 
-  function viewRuns() {
-    show(h("p", {}, "Loading..."));
-    api("GET", "/api/runs").then(function (doc) {
+  function viewRuns(notice) {
+    if (!notice) show(h("p", {}, "Loading..."));
+    return api("GET", "/api/runs").then(function (doc) {
       show([
         h("h2", {}, "Backups"),
         table(["Run", "Action", "State", "Started", "Size", ""], doc.runs.map(function (r) {
-          return [r.runId, r.action, r.state, r.startedAt, String(r.bytes), h("button", { type: "button", onClick: function () { planAndConfirm({ action: "restore", runId: r.runId }); } }, "Restore")];
+          return [r.runId, r.action, r.state, r.startedAt, String(r.bytes), h("button", { type: "button", onClick: function () { planAndConfirm({ action: "restore", runId: r.runId }, viewRuns); } }, "Restore")];
         })),
         h("div", { id: "plan" }),
       ]);
+      if (notice) mount(document, planBox(), notice);
     }, fail);
   }
 
