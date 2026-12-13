@@ -94,6 +94,11 @@ test("T-SKL-41 missing or unknown subcommand and bad values are usage errors (ex
     assert.equal(doc.schema, 1);
     assert.equal(doc.ok, false);
     assert.equal(doc.error.code, "E-USAGE");
+    assert.equal(doc.command, "skills", "no valid subcommand: plain `skills`, not `skills skills`");
+    const none = await runSkillsCli(["skills", "--json"], { cwd: t.root, env: t.env });
+    assert.equal((none.json as { command: string }).command, "skills");
+    const bad = await runSkillsCli(["skills", "list", "--bogus", "--json"], { cwd: t.root, env: t.env });
+    assert.equal((bad.json as { command: string }).command, "skills list");
   } finally {
     await t.cleanup();
   }

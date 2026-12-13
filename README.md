@@ -117,8 +117,45 @@ Details, the drift kinds and a workflow: [docs/ci.md](docs/ci.md).
 | `rulecast sync [targets...]` | cast the source into the target repos (`--dry-run`, `--mode`, `--adapters`, `--no-prune`, ...) |
 | `rulecast check [targets...]` | report drift, write nothing (`--strict`, `--require-pinned`, `--json`) |
 | `rulecast import [repo] --to <dir>` | turn an existing `.claude/`, `.cursor/rules`, `.github/instructions` or `AGENTS.md` setup into a source folder |
+| `rulecast skills list` | every Claude Code skill and command on this machine, with scope, owner and override (`--scope`, `--root`, `--plugins`) |
+| `rulecast skills show <name\|id>` | the winning copy, shadowed copies and a per-file comparison |
+| `rulecast skills doctor` | duplicates, drift, shadowing, frontmatter and listing-budget problems (`--strict`; exit 1 on findings) |
+| `rulecast skills cost` | the size of the always-loaded skill listing against the budget (`--context`) |
+| `rulecast skills move <name\|id> --to <dest>` | move a skill between personal scope and a repo (`--dry-run`, `--replace`, `--allow-tracked`) |
+| `rulecast skills copy <name\|id> --to <dest>` | the same, keeping the original |
+| `rulecast skills disable <name\|id>` | turn a skill off with a `skillOverrides` entry, or archive it with `--via archive` |
+| `rulecast skills enable <name\|id>` | undo `disable` |
+| `rulecast skills restore [run-id]` | list write runs, or put one run's backups back |
+| `rulecast skills usage` | count skill uses in your local Claude Code transcripts (experimental; `--since`, `--cache`) |
+| `rulecast ui` | a local web page over the same inventory (experimental; `--port`, `--open`) |
 
 `rulecast <command> --help` lists every flag. Writing a new adapter: [docs/adapters.md](docs/adapters.md).
+
+## Skills inventory
+
+Skills pile up in the personal folder, in every repo, in nested folders and in plugins. The skills commands show
+what exists, which copy wins for a name, which copies drifted apart and what the skill listing costs. They are
+independent of `sync`: they work on whatever is on this machine. Add `--json` for one stable document per command.
+
+```sh
+rulecast skills list                 # everything, with scope, owner and override
+rulecast skills doctor --strict      # exit 1 on findings
+rulecast skills move deploy --to project --dry-run
+```
+
+- **Read-only:** `list`, `show`, `doctor`, `cost` and `usage` never write anything.
+- **Writing is planned first:** `move`, `copy`, `disable`, `enable` and `restore` build a plan and check it against
+  the disk. `--dry-run` prints it and writes nothing. A blocked plan exits 2.
+- **Backups:** folders are copied byte for byte, verified, and backed up before anything is removed. Backups live in
+  rulecast's state folder, not in your repos. `rulecast skills restore` lists the runs, and `restore <run-id>` puts one
+  back. It never overwrites. An interrupted run is finished or rolled back when the next write command starts.
+- **Settings edits are strict:** `disable` changes only `skillOverrides.<name>`, keeps the rest of the file as it was,
+  and refuses files with comments or duplicate keys.
+- **Experimental:** `skills usage` reads Claude Code's undocumented transcript format and may miss uses; it shows only
+  skill names that exist in your inventory. `rulecast ui` is a local page for the same operations; it listens on
+  `127.0.0.1` only, is reachable only through the one-time link it prints, and stops after 30 minutes without use.
+
+Full specification: [docs/design.md §17](docs/design.md#17-skill-inventory-and-management-s9s12).
 
 ## How it compares
 

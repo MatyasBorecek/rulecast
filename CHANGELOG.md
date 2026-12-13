@@ -28,6 +28,28 @@ milestones (S3 to S5) and are folded into this entry.
 - Launch material: rewritten README, `docs/comparison.md` (rulesync and ruler, dated), `examples/` covered by a smoke
   test, `docs/roadmap.md`, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue and PR templates, a tag-triggered release
   workflow and `docs/releasing.md`.
+- Skill inventory and management (design section 17), additive; no existing command, flag, exit code or `--json` field changes:
+  - `rulecast skills list`, `show`, `doctor` and `cost`: a read-only inventory of Claude Code skills and commands across
+    managed, personal, project and plugin scopes, with `--json` documents (schema 1). `doctor` reports shadowing,
+    duplicates, drift, frontmatter, encoding, name and budget problems (exit 1 on an error finding, or on a warning with
+    `--strict`). `cost` estimates the skill listing against the character budget.
+  - `rulecast skills move`, `copy`, `disable`, `enable` and `restore`, all with `--dry-run` and `--json`. Copies are
+    byte-exact, keep the executable bit and are verified by raw tree hash; sources and replaced folders are backed up
+    before removal; `disable` sets `skillOverrides.<name>` or archives with `--via archive`; `restore` lists runs and
+    puts one back without overwriting. Writes are crash-safe (write-ahead journal in the state folder, staging and trash
+    outside the scanned folders, commit by rename, recovery at the start of every write command). Settings edits are
+    strict and byte-preserving; files with comments or duplicate keys are refused. Exit 2 means a blocked plan or a
+    failed apply.
+  - `rulecast skills usage` (experimental): counts skill uses from Claude Code transcripts and reports unused skills
+    (`--since`, `--cache`, `--json`). Only skill name, timestamp, hashed session and project basename are kept; names
+    outside the inventory count as `unknown`; lines over 1 MiB are discarded without buffering.
+  - `rulecast ui` (experimental): a local page for the inventory (copies, `SKILL.md`, diffs, doctor, cost, usage,
+    backups) that plans and applies the write commands, always showing the plan first. `--port`, `--open`, `--json`.
+    It answers only on `127.0.0.1` with a strict `Host` check, a one-time start-up code, a session token, Origin and
+    `Sec-Fetch-Site` checks and opaque ids instead of paths; plans are single use and expire after 5 minutes; it stops
+    after 30 minutes idle or 8 hours. A busy port fails with `E-UI-PORT` (exit 2).
+  - New diagnostic codes, all registered in `SKILLS_CODES` (design 17.8): `E-USAGE`, `E-TEST-GUARD`,
+    `I-SKILL-RECOVERED`, the `E-UI-*` HTTP codes and the skills codes listed there.
 
 ### Changed (frozen formats)
 

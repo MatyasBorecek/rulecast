@@ -29,6 +29,8 @@ export function isSkillsError(err: unknown): err is SkillsError {
 /** Every diagnostic code of the skills commands (design §17.8). The prefix is the severity. */
 export const SKILLS_CODES = [
   "E-NOT-IMPLEMENTED",
+  "E-USAGE",
+  "E-TEST-GUARD",
   "E-SKILL-NOT-FOUND",
   "E-SKILL-AMBIGUOUS",
   "E-SKILL-MANAGED",
@@ -77,6 +79,7 @@ export const SKILLS_CODES = [
   "I-SKILL-HASH-SKIPPED",
   "I-SKILL-UNTRACKED",
   "I-SETTINGS-RELOAD",
+  "I-SKILL-RECOVERED",
   "I-USAGE-EXPERIMENTAL",
 ] as const;
 export type SkillsCode = (typeof SKILLS_CODES)[number];

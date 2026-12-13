@@ -296,3 +296,26 @@ test("T-SKL-08 SKILL.md limits, encoding warnings, hash CRLF-insensitive and raw
   assert.equal(a.hash, c2.hash);
   assert.notEqual(a.rawHash, c2.rawHash);
 });
+
+test("I-SKILL-HASH-SKIPPED: a tree over the hash limit is listed without hashes", async (t) => {
+  const e = await setup(t);
+  const root = join(e.root, "scan-big");
+  await mkdir(join(root, "bulky"), { recursive: true });
+  await writeFile(join(root, "bulky", "SKILL.md"), skillMd("bulky", "D."));
+  await writeFile(join(root, "bulky", "data.bin"), Buffer.alloc(4096, 1));
+  const saved = { ...SCAN_LIMITS };
+  try {
+    SCAN_LIMITS.maxHashBytes = 1024;
+    const r = await scanSkillsDirFull(toPosix(root), "personal", {});
+    const entry = r.entries.find((x) => x.name === "bulky");
+    assert.ok(entry, "entry still listed");
+    assert.equal(entry.hash, null);
+    assert.equal(entry.rawHash, null);
+    assert.ok(entry.diagnostics.some((d) => d.code === "I-SKILL-HASH-SKIPPED"), "diagnostic emitted");
+  } finally {
+    Object.assign(SCAN_LIMITS, saved);
+  }
+  const clean = await scanSkillsDirFull(toPosix(root), "personal", {});
+  assert.ok(!clean.entries.some((x) => x.diagnostics.some((d) => d.code === "I-SKILL-HASH-SKIPPED")));
+  assert.notEqual(clean.entries[0]?.hash, null);
+});

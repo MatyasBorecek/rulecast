@@ -51,4 +51,4 @@ maintainer with the tool installed.
 26. Lockfile for git / npm sources (today: pin a ref and use `check --require-pinned`).
 27. Simulating missing features (skills as rules for Cursor): a deliberate non-goal for now.
 28. MCP, hooks and permissions: out of scope until there is real demand.
-29. Skill inventory and management (`rulecast skills …`, `rulecast ui`): planned as S9–S12, see design §17.
+29. Skill inventory and management (`rulecast skills …`, `rulecast ui`): built as S9–S12 (design §17), unreleased.

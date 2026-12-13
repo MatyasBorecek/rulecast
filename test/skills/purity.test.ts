@@ -33,11 +33,34 @@ test("only src/skills/env.ts imports node:os", () => {
   }
 });
 
-test("pure skills modules do not touch fs or http", () => {
+/**
+ * Every module reachable from `rel` through relative imports (including `rel`). Only modules under skills/ and ui/
+ * are followed: shared engine helpers (e.g. foldKey in engine/paths.ts) also serve I/O code and are out of scope.
+ */
+function reachable(rel: string): string[] {
+  const seen = new Set<string>();
+  const queue = [rel];
+  while (queue.length > 0) {
+    const f = queue.pop() as string;
+    if (seen.has(f)) continue;
+    seen.add(f);
+    for (const spec of imports(f)) {
+      if (!spec.startsWith(".")) continue;
+      const dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
+      const target = join(dir, spec.replace(/\.js$/, ".ts")).split("\\").join("/");
+      if (target.startsWith("skills/") || target.startsWith("ui/")) queue.push(target);
+    }
+  }
+  return [...seen];
+}
+
+test("pure skills modules do not touch fs or http, transitively", () => {
   const pure = ["skills/resolve.ts", "skills/doctor.ts", "skills/cost.ts", "skills/views.ts", "skills/plan.ts", "skills/usage.ts", "ui/api.ts"];
   for (const f of pure) {
-    const bad = imports(f).filter((s) => ["fs", "fs/promises", "http"].includes(norm(s)));
-    assert.deepEqual(bad, [], `${f} must stay pure`);
+    for (const g of reachable(f)) {
+      const bad = imports(g).filter((s) => ["fs", "fs/promises", "http"].includes(norm(s)));
+      assert.deepEqual(bad, [], `${f} must stay pure, but ${g} imports ${bad.join(", ")}`);
+    }
   }
 });
 
