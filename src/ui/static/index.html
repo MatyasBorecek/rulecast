@@ -8,16 +8,26 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="bar">
-  <strong class="brand">rulecast skills</strong>
-  <span class="tag">experimental</span>
-  <nav id="tabs" class="tabs"></nav>
-  <span class="spacer"></span>
-  <label class="repo">Repo <select id="repo"></select></label>
-  <button id="stop" type="button" class="danger">Stop UI</button>
+<header class="top">
+  <div class="top-row wrap">
+    <div class="brand">
+      <span class="brand-name">rulecast</span>
+      <span class="brand-sub">skills</span>
+      <span class="tag" title="This UI is experimental: its look and API may change between releases.">experimental</span>
+    </div>
+    <button id="stop" type="button" class="btn ghost" title="Stop the local server and end this session">Stop server</button>
+  </div>
+  <nav id="tabs" class="tabs wrap" aria-label="Sections"></nav>
 </header>
-<p id="status" class="status" role="status"></p>
-<main id="app"></main>
+<div id="context" class="context wrap" hidden>
+  <label for="repo">Repository</label>
+  <select id="repo"></select>
+  <span id="repo-path" class="path"></span>
+</div>
+<div class="wrap">
+  <div id="status" class="banner" role="status" hidden></div>
+  <main id="app"></main>
+</div>
 <script src="/app.js"></script>
 </body>
 </html>
