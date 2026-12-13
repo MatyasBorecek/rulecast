@@ -596,6 +596,8 @@ export async function lockFor(env: SkillsEnv, repos: PosixPath[]): Promise<() =>
 
 /** Recovery as the write commands run it before planning: under the skills lock (design §17.9). */
 export async function recoverUnderLock(env: SkillsEnv): Promise<Diagnostic[]> {
+  // No run was ever journalled: nothing to recover, and a refused plan must not create the state folder.
+  if ((await runIds(env)).length === 0) return [];
   const release = await lockFor(env, []);
   try {
     return await recoverRuns(env);

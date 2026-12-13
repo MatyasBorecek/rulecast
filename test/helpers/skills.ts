@@ -13,7 +13,7 @@ import { entryId, toPosix } from "../../src/skills/paths.js";
  * Flip to true once the phase that makes a scenario real has landed; `itest` cases run then (or with
  * `RULECAST_SKILLS_IT=1`). Until then they are reported as skipped.
  */
-export const INTEGRATED = false;
+export const INTEGRATED = true;
 
 /** Integration test: skipped until `INTEGRATED` or `RULECAST_SKILLS_IT=1`. */
 export function itest(name: string, fn: (t: TestContext) => Promise<void> | void): void {
