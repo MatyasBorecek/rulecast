@@ -1,6 +1,7 @@
 // Owner: S12. The local UI server: node:http on 127.0.0.1 only, one session, strict request checks (design §17.12).
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, open, readFile } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { errDoc, okDoc } from "../skills/envelope.js";
@@ -26,6 +27,14 @@ export const IDLE_MS = 30 * 60 * 1000;
 export const HARD_MS = 8 * 60 * 60 * 1000;
 export const BODY_LIMIT = 64 * 1024;
 export const TOKEN_HEADER = "x-rulecast-token";
+/** At most this many open connections; the page needs a handful. */
+export const MAX_CONNECTIONS = 32;
+/** A request must arrive completely (headers and body) within this many ms. */
+export const REQUEST_TIMEOUT_MS = 30 * 1000;
+export const HEADERS_TIMEOUT_MS = 10 * 1000;
+/** After a refused body: how long, and how much, is read and discarded before the connection is destroyed. */
+export const DRAIN_MS = 1000;
+export const DRAIN_BYTES = 1024 * 1024;
 
 export type StopReason = "shutdown" | "idle" | "hard" | "closed";
 
@@ -40,6 +49,8 @@ export interface UiServerOptions {
   now?: () => number;
   /** How often the lifetime limits are checked. Default 10 s. */
   checkMs?: number;
+  /** One line for the terminal (session established, refused second exchange). Default: nothing is printed. */
+  log?: (line: string) => void;
 }
 
 export interface UiServer {
@@ -82,6 +93,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   const hardMs = opts.hardMs ?? HARD_MS;
   const statics = await loadStatic();
   const plans = opts.deps.plans ?? new PlanStore();
+  const log = opts.log ?? (() => undefined);
 
   const bootstrap = randomBytes(16).toString("hex");
   const startedAt = now();
@@ -95,12 +107,14 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   let resolveStopped!: (r: StopReason) => void;
   const stopped = new Promise<StopReason>((r) => (resolveStopped = r));
 
-  const server = createServer({ requireHostHeader: false }, (req, res) => {
+  const server = createServer({ requireHostHeader: false, requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: HEADERS_TIMEOUT_MS }, (req, res) => {
     handle(req, res).catch(() => {
       if (!res.headersSent) sendJson(res, 500, errDoc("ui", "E-INTERNAL", "internal error"));
       else res.destroy();
     });
   });
+
+  server.maxConnections = MAX_CONNECTIONS;
 
   const stop = (reason: StopReason): Promise<void> => {
     if (!done) {
@@ -179,13 +193,19 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
         if (url.search !== "") throw new Refusal(400, "E-UI-BAD-REQUEST", "no parameters allowed");
         const body = await readJsonBody(req, true);
         const code = (body as Record<string, unknown> | undefined)?.["code"];
-        if (bootstrapUsed || token !== undefined) throw new Refusal(403, "E-UI-SESSION", "a session already exists; restart `rulecast ui` for a new one");
+        if (bootstrapUsed || token !== undefined) {
+          // Visible in the terminal: either a second tab, or another local process racing the browser for the code.
+          log("warning: a second session request was refused; if this was not you, stop rulecast ui (Ctrl+C)");
+          throw new Refusal(403, "E-UI-SESSION", "a session already exists; restart `rulecast ui` for a new one");
+        }
         if (now() - startedAt > BOOTSTRAP_TTL_MS) throw new Refusal(403, "E-UI-SESSION", "the start-up code has expired; restart `rulecast ui`");
         if (typeof code !== "string" || !safeEqual(code, bootstrap)) throw new Refusal(401, "E-UI-AUTH", "wrong start-up code");
         bootstrapUsed = true;
         token = randomBytes(32).toString("hex");
         api = createApi({ ...opts.deps, token, now, plans });
         lastActivity = now();
+        // One line per run, so a session taken by another local process (not the browser) is noticed.
+        log("session established");
         return sendJson(res, 200, okDoc("ui", { token }));
       }
 
@@ -208,9 +228,22 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
       return sendJson(res, out.status, out.body);
     } catch (err) {
       if (err instanceof Refusal) {
-        sendJson(res, err.status, errDoc("ui", err.code, err.message));
-        // Drain an unread body so the client sees the response, without buffering it.
-        if (!req.complete) req.resume();
+        if (req.complete) return sendJson(res, err.status, errDoc("ui", err.code, err.message));
+        // An unread (possibly endless) body: answer with Connection: close, then hang up. Closing at once while the
+        // client is still sending makes its TCP stack drop our answer (a reset), so the rest is discarded for a short
+        // grace period (at most DRAIN_MS and DRAIN_BYTES) and the connection is destroyed after that.
+        sendJson(res, err.status, errDoc("ui", err.code, err.message), { Connection: "close" });
+        res.once("finish", () => {
+          let drained = 0;
+          const kill = () => req.destroy();
+          setTimeout(kill, DRAIN_MS).unref();
+          req.on("data", (chunk: Buffer) => {
+            drained += chunk.length;
+            if (drained > DRAIN_BYTES) kill();
+          });
+          req.on("error", () => {});
+          req.socket.end();
+        });
         return;
       }
       throw err;
@@ -244,7 +277,8 @@ async function readJsonBody(req: IncomingMessage, required: boolean): Promise<un
   if (length !== undefined && !(Number(length) <= BODY_LIMIT)) throw new Refusal(413, "E-UI-TOO-LARGE", "the body is over 64 KiB");
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req) {
+  // destroyOnReturn: false - a refusal must still be able to answer on this connection.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += (chunk as Buffer).length;
     if (size > BODY_LIMIT) throw new Refusal(413, "E-UI-TOO-LARGE", "the body is over 64 KiB");
     chunks.push(chunk as Buffer);
@@ -256,13 +290,13 @@ async function readJsonBody(req: IncomingMessage, required: boolean): Promise<un
   }
 }
 
-function send(res: ServerResponse, status: number, body: Buffer, type: string): void {
-  res.writeHead(status, { ...SECURITY_HEADERS, "Content-Type": type, "Content-Length": String(body.length) });
+function send(res: ServerResponse, status: number, body: Buffer, type: string, extra: Record<string, string> = {}): void {
+  res.writeHead(status, { ...SECURITY_HEADERS, ...extra, "Content-Type": type, "Content-Length": String(body.length) });
   res.end(body);
 }
 
-function sendJson(res: ServerResponse, status: number, doc: OkDoc<unknown> | ErrDoc<unknown>): void {
-  send(res, status, Buffer.from(JSON.stringify(doc), "utf8"), "application/json; charset=utf-8");
+function sendJson(res: ServerResponse, status: number, doc: OkDoc<unknown> | ErrDoc<unknown>, extra: Record<string, string> = {}): void {
+  send(res, status, Buffer.from(JSON.stringify(doc), "utf8"), "application/json; charset=utf-8", extra);
 }
 
 /**
@@ -275,9 +309,13 @@ export async function readSkillMd(entry: SkillEntry, maxBytes: number): Promise<
   const file = toNative(`${entry.dir}/SKILL.md`);
   const st = await lstat(file).catch(() => undefined);
   if (!st || !st.isFile()) throw missing();
-  const fh = await open(file, "r");
+  const fh = await open(file, "r").catch(() => undefined);
+  if (!fh) throw missing();
   try {
-    const buf = Buffer.alloc(Math.min(maxBytes, st.size));
+    // The path may have been swapped (e.g. for a link) between lstat and open: the opened file must be the same one.
+    const opened = await fh.stat();
+    if (!opened.isFile() || !sameFile(st, opened)) throw missing();
+    const buf = Buffer.alloc(Math.min(maxBytes, opened.size));
     let read = 0;
     while (read < buf.length) {
       const { bytesRead } = await fh.read(buf, read, buf.length - read, read);
@@ -288,4 +326,13 @@ export async function readSkillMd(entry: SkillEntry, maxBytes: number): Promise<
   } finally {
     await fh.close();
   }
+}
+
+/**
+ * Same file by device and inode. Windows may report `ino` 0 (or `dev` 0) on some file systems; then the identity
+ * cannot be told and size plus modification time must match instead.
+ */
+export function sameFile(a: Stats, b: Stats): boolean {
+  if (a.ino !== 0 && b.ino !== 0 && a.dev !== 0 && b.dev !== 0) return a.dev === b.dev && a.ino === b.ino;
+  return a.size === b.size && a.mtimeMs === b.mtimeMs;
 }

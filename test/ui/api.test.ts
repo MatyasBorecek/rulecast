@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
 import { SkillsError } from "../../src/skills/errors.js";
+import { toNative } from "../../src/skills/paths.js";
 import { SKILLS_SCHEMA } from "../../src/skills/model.js";
 import type { DiscoverOptions, Inventory, PlanAction, RepoRef, SkillPlan, SkillsEnv } from "../../src/skills/model.js";
 import { createApi, MAX_PLANS, PLAN_TTL_MS, PlanStore, sinceOf, SKILL_MD_MAX_BYTES } from "../../src/ui/api.js";
@@ -25,23 +26,26 @@ interface Fake {
   stale: boolean;
   blocked: boolean;
   tracked: boolean;
+  /** The options the last checkPlan call received. */
+  checked: { cwds: string[]; allowTracked: boolean } | undefined;
+  /** The `in` of the last disable/enable plan. */
+  lastIn: string | undefined;
 }
 
 function fakeCore(inv: Inventory): Fake {
-  const f: Fake = { core: undefined as unknown as UiCore, calls: [], writes: 0, maxParallel: 0, stale: false, blocked: false, tracked: false };
+  const f: Fake = { core: undefined as unknown as UiCore, calls: [], writes: 0, maxParallel: 0, stale: false, blocked: false, tracked: false, checked: undefined, lastIn: undefined };
   let running = 0;
   const plan = (action: PlanAction, entry: string, runId: string): SkillPlan => {
     f.calls.push(`plan:${action}`);
     const diagnostics = [];
     if (f.blocked) diagnostics.push({ code: "E-SKILL-EXISTS", severity: "error" as const, message: "target exists" });
-    if (f.tracked) diagnostics.push({ code: "E-SKILL-TRACKED", severity: "error" as const, message: "tracked by git" });
     return {
       schema: SKILLS_SCHEMA,
       id: randomBytes(8).toString("hex"),
       action,
       runId,
       entries: entry ? [entry] : [],
-      steps: [],
+      steps: [{ op: "verify", path: "/tmp/home/.claude/skills/deploy", hash: `sha256:${"3".repeat(64)}` }],
       preconditions: [],
       blocked: diagnostics.length > 0,
       fingerprint: `sha256:${"1".repeat(64)}`,
@@ -77,9 +81,23 @@ function fakeCore(inv: Inventory): Fake {
     },
     planMove: (_i, e, _to, ctx) => plan("move", e, ctx.runId),
     planCopy: (_i, e, _to, ctx) => plan("copy", e, ctx.runId),
-    planDisable: (_i, e, _how, ctx) => plan("disable", e, ctx.runId),
-    planEnable: (_i, e, _how, ctx) => plan("enable", e, ctx.runId),
+    planDisable: (_i, e, how, ctx) => ((f.lastIn = how.in), plan("disable", e, ctx.runId)),
+    planEnable: (_i, e, how, ctx) => ((f.lastIn = how.in), plan("enable", e, ctx.runId)),
     planRestore: (_j, ctx) => plan("restore", "", ctx.runId),
+    // Like the real checkPlan: git-tracked targets block, or warn with allowTracked.
+    checkPlan: async (p, _i, _e, o) => {
+      f.calls.push("check");
+      f.checked = { cwds: o.cwds, allowTracked: o.allowTracked };
+      if (f.tracked) {
+        p.diagnostics.push(
+          o.allowTracked
+            ? { code: "W-SKILL-TRACKED", severity: "warning", message: "tracked by git" }
+            : { code: "E-SKILL-TRACKED", severity: "error", message: "tracked by git" },
+        );
+      }
+      p.blocked = p.diagnostics.some((d) => d.severity === "error");
+      return p;
+    },
     applyPlan: async (p) => {
       f.writes++;
       running++;
@@ -156,14 +174,37 @@ describe("S12 API routes", () => {
     assert.throws(() => sinceOf("yesterday", now));
   });
 
-  it("allowTracked downgrades E-SKILL-TRACKED", async () => {
+  it("every plan goes through checkPlan; allowTracked is passed on", async () => {
     const s = setup();
     s.fake.tracked = true;
     const blocked = await s.call("POST", "/api/plan", { action: "move", entry: s.deploy.id, to: { scope: "personal" } });
     assert.equal(planOf(blocked).blocked, true);
+    assert.equal(planOf(blocked).diagnostics[0]?.code, "E-SKILL-TRACKED");
+    assert.deepEqual(s.fake.checked, { cwds: [toNative(OPTS.cwd, ENV.platform)], allowTracked: false });
     const allowed = await s.call("POST", "/api/plan", { action: "move", entry: s.deploy.id, to: { scope: "personal" }, allowTracked: true });
     assert.equal(planOf(allowed).blocked, false);
     assert.equal(planOf(allowed).diagnostics[0]?.code, "W-SKILL-TRACKED");
+    assert.equal(s.fake.checked?.allowTracked, true);
+    s.fake.checked = undefined;
+    assert.equal((await s.call("POST", "/api/plan", { action: "restore", runId: RUN })).status, 200);
+    assert.ok(s.fake.checked, "restore plans are checked too");
+  });
+
+  it("in is optional for disable/enable and defaults like the CLI", async () => {
+    const s = setup();
+    assert.equal((await s.call("POST", "/api/plan", { action: "disable", entry: s.deploy.id })).status, 200);
+    assert.equal(s.fake.lastIn, s.deploy.repo ? "project" : "personal");
+    assert.equal((await s.call("POST", "/api/plan", { action: "enable", entry: s.deploy.id, in: "project" })).status, 200);
+    assert.equal(s.fake.lastIn, "project");
+  });
+
+  it("a plan with no steps applies as nothing to do", async () => {
+    const s = setup();
+    const p = planOf(await s.call("POST", "/api/plan", { action: "move", entry: s.deploy.id, to: { scope: "personal" } }));
+    p.steps.length = 0; // the store holds the same object
+    const r = await s.call("POST", "/api/apply", { planId: p.id, fingerprint: p.fingerprint });
+    assert.equal(r.status, 200);
+    assert.equal(s.fake.writes, 0);
   });
 });
 

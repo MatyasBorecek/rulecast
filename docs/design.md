@@ -1725,20 +1725,37 @@ Every rule applies to the CLI and to the UI, which call the same core.
    `[::1]` and a missing Host).
 3. Non-GET requests need `Origin` equal to `http://127.0.0.1:<port>` (`null` or missing: 403). Any request with
    `Sec-Fetch-Site` `cross-site` or `same-site` is refused (403). `OPTIONS` is 405; no CORS header is ever sent. A GET
-   without `Origin` is allowed for static files only. API requests with a body need `Content-Type:
-   application/json` (415); bodies are capped at 64 KiB (413).
-4. Writes are queued and applied one at a time.
+   that carries an `Origin` must carry this one (else 403). A GET without `Origin` is allowed, static files and
+   `GET /api/*` alike: browsers send no `Origin` on a same-origin GET, so the page's own reads would fail otherwise.
+   This is safe because an API GET still needs the session token, which travels only in a custom header; a page on
+   another origin cannot set that header without a CORS preflight, and the preflight (`OPTIONS`) is 405 with no CORS
+   header; a browser marks such requests `Sec-Fetch-Site: cross-site` (403); and DNS rebinding fails on the `Host`
+   allow-list (rule 2). API requests with a body need `Content-Type: application/json` (415); bodies are capped at
+   64 KiB (413).
+4. Writes are queued and applied one at a time. Connection limits: at most 32 open connections
+   (`server.maxConnections`), headers within 10 s, the whole request within 30 s. A request refused before its body was read (413, 415, 401, ...) is answered with `Connection: close`;
+   once the answer is sent the rest of the body is discarded for at most 1 s / 1 MiB and the connection is destroyed.
 
 **Session bootstrap**
 
 5. The printed URL is `http://127.0.0.1:<port>/#<code>`, `<code>` a 128-bit hex bootstrap code, valid once for
    120 s. The page sends it to `POST /api/session` and receives a 256-bit session token, kept in memory only; the
    page then removes the fragment with `history.replaceState`. A second exchange is refused; one session per run.
+   A used or expired code is 403 `E-UI-SESSION`; a wrong code is 401 `E-UI-AUTH`. The terminal (stderr) shows
+   `session established` when the code is exchanged, and a warning when a second exchange is refused, so a session
+   taken by another local process is noticed.
 6. The token travels only in the `X-Rulecast-Token` header (never `Authorization`, a cookie or the query string),
    compared with `timingSafeEqual`; missing or wrong is 401.
 7. The browser is opened only with `--open`: the URL must match `^http://127\.0\.0\.1:\d+/#[0-9a-f]+$` and is passed
    to `spawn(argv, {shell: false})`: `rundll32 url.dll,FileProtocolHandler <url>` (Windows), `open <url>` (macOS),
-   `xdg-open <url>` (Linux). If the launch fails, the printed URL is the fallback.
+   `xdg-open <url>` (Linux). If the launch fails, the printed URL is the fallback. Residual risk, accepted: with
+   `--open` the code is in the launcher's argv for a moment, and on a multi-user Linux host other local users can
+   read argv (`/proc`, `ps`) and race the browser for the code. The single-use code and the stderr lines of rule 5
+   make that visible; on shared hosts, leave `--open` off and paste the URL.
+8. `GET /api/skills/<id>/skill-md` opens `<dir>/SKILL.md` without following links (checked with `lstat` first) and
+   then compares the opened handle (`fstat`) with that `lstat`: it must be a regular file with the same device and
+   inode (on Windows, where the inode can be 0, the same size and mtime); a mismatch (the file was swapped between
+   the two calls) is refused like a link.
 
 **Routes.** No parameter is a filesystem path: skills are addressed by entry ids and repos by `RepoRef.id` from this
 run's inventory; an unknown id is 404. Bodies are the same `OkDoc`/`ErrDoc` the CLI prints. `repo` defaults to the
@@ -1753,22 +1770,32 @@ run's inventory; an unknown id is 404. Bodies are the same `OkDoc`/`ErrDoc` the 
 | `GET /api/skills/<id>/skill-md` | `SKILL.md` text, truncated to 256 KiB; `text/plain; charset=utf-8`, not an envelope |
 | `GET /api/doctor?repo=<id>` | doctor document |
 | `GET /api/cost?repo=<id>&context=<n>` | cost document |
-| `GET /api/usage?since=<date\|Nd>` | usage document |
+| `GET /api/usage?since=<date\|Nd>` | usage document; uses the usage cache like `rulecast skills usage`, so it writes under the cache dir |
 | `GET /api/runs` | `RunsDoc` |
-| `POST /api/plan` `{action, entry?, runId?, to?, in?, via?, replace?, allowTracked?}` | `WriteDoc` (dryRun true); `to` is `{scope:"personal"}` or `{scope:"project", repo:<id>}` |
+| `POST /api/plan` `{action, entry?, runId?, to?, in?, via?, replace?, allowTracked?}` | `WriteDoc` (dryRun true); `to` is `{scope:"personal"}` or `{scope:"project", repo:<id>}`; `in` (disable, enable) is optional and defaults like the CLI: `project` for a project entry, else `personal` |
 | `POST /api/apply` `{planId, fingerprint}` | `WriteDoc` |
 | `POST /api/shutdown` | `{}` |
 
-**Plan and confirm.** The page shows the plan; the user confirms; apply follows. Plans are held in memory, bound to
-the session, single use, valid 5 minutes, at most 20. Apply removes the plan from the map, requires the matching
-fingerprint and re-checks preconditions under the lock (§17.10 rule 11): stale is 409 `E-SKILL-PLAN-STALE`, blocked
-is 422, unknown, expired or foreign-session plan id is 404. No background writes, no file watching that writes.
+**Plan and confirm.** The page shows the plan; the user confirms; apply follows. Every plan (restore included) goes
+through the same `checkPlan` as the CLI before it is stored and shown: preconditions, `E-SKILL-CWD` (the start
+folder and the server process's cwd), git tracking (`E-SKILL-TRACKED`, or `W-SKILL-TRACKED` with `allowTracked`),
+target manifests and the real settings files (current values, `overrides.json` records, `W-OVERRIDE-CHANGED`).
+`POST /api/plan` stores and returns a blocked plan with 200 so the page can show why; applying it is 422 with the
+code of its first error (`E-SKILL-BLOCKED` when it has none). A checked plan without steps (nothing to change)
+applies as a no-op: 200, nothing written, no run. Plans are held in memory, bound to the session, single use, valid
+5 minutes, at most 20 (a 21st drops the oldest). Apply removes the plan from the map, requires the matching
+fingerprint and re-checks preconditions under the lock (§17.10 rule 11): stale is 409 `E-SKILL-PLAN-STALE`,
+unknown, expired or foreign-session plan id is 404. No background writes, no file watching that writes. After an
+apply the page reloads the skill (or the runs list) and keeps the result line (backup run id) visible.
 
 **Headers on every response**: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
 img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
 `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
 `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`. The page renders every string
-from disk with `textContent` only: no Markdown rendering, no `innerHTML`.
+from disk with `textContent` only: no Markdown rendering, no `innerHTML`, no inline style or handler. Wide tables
+scroll inside their own box and long paths wrap, so the page never scrolls sideways (down to phone width). The
+Change form shows only the fields the chosen action uses (move/copy: to, replace; disable: in, via; enable: in;
+"allow git-tracked files" for all).
 
 **Never served**: transcript text, the contents of settings files, any file content other than `SKILL.md`
 (truncated). A comparison between copies diffs `SKILL.md` text in the page; other files show path and hash only.

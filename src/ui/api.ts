@@ -1,8 +1,10 @@
 // Owner: S12. Pure request handling of the UI API over injected core functions (design §17.12).
 // No node:fs, no node:http (purity test): every read and write goes through `UiDeps.core`.
-import type { Diagnostic } from "../diagnostics.js";
+import type { CheckOptions } from "../skills/apply.js";
 import { isSkillsError } from "../skills/errors.js";
 import { errDoc, okDoc } from "../skills/envelope.js";
+import { toNative } from "../skills/paths.js";
+import { defaultIn } from "../skills/plan.js";
 import type {
   ApplyResult,
   BudgetSettings,
@@ -48,6 +50,11 @@ export interface UiCore {
   planDisable(inv: Inventory, entry: string, how: { in: "personal" | "project"; via: "override" | "archive" }, ctx: PlanContext): SkillPlan;
   planEnable(inv: Inventory, entry: string, how: { in: "personal" | "project" }, ctx: PlanContext): SkillPlan;
   planRestore(journal: RunJournal, ctx: PlanContext): SkillPlan;
+  /**
+   * The disk checks the CLI runs on every plan (`checkPlan` in `src/skills/apply.ts`): git tracking, cwd, manifests,
+   * settings files and their preconditions. Returns the checked plan.
+   */
+  checkPlan(plan: SkillPlan, inv: Inventory, env: SkillsEnv, opts: CheckOptions): Promise<SkillPlan>;
   /** Takes the lock, runs recovery, re-checks preconditions; throws `E-SKILL-PLAN-STALE` on any change. */
   applyPlan(plan: SkillPlan, env: SkillsEnv): Promise<ApplyResult>;
   /** The entry's `SKILL.md` text, at most `maxBytes` bytes; throws `E-SKILL-NOT-FOUND` when there is none. */
@@ -67,6 +74,11 @@ export interface UiDeps {
   now?: () => number;
   /** Process env for `readBudget` (`SLASH_COMMAND_TOOL_CHAR_BUDGET`). Default: empty. */
   processEnv?: Record<string, string | undefined>;
+  /**
+   * Native directories that must not lie inside a source or target (`E-SKILL-CWD`): the folder the UI was started
+   * in and `process.cwd()`, as the CLI's `checkOptions`. Default: the native form of `discoverOpts.cwd`.
+   */
+  cwds?: string[];
   /** Plan map and write queue; shared between API instances only in tests (foreign-session plans). */
   plans?: PlanStore;
 }
@@ -295,6 +307,8 @@ export function createApi(deps: UiDeps): (req: ApiRequest) => Promise<ApiRespons
             const first = plan.diagnostics.find((d) => d.severity === "error");
             return { status: 422, body: errDoc(command, first?.code ?? "E-SKILL-BLOCKED", first?.message ?? "the plan is blocked", undefined, doc) };
           }
+          // As the CLI: a checked plan without steps (e.g. the override already has the wanted value) writes nothing.
+          if (plan.steps.length === 0) return ok(command, { dryRun: false, plan } satisfies WriteDoc);
           const result = await store.enqueue(() => core.applyPlan(plan, deps.env));
           const doc: WriteDoc = { dryRun: false, plan, result };
           if (!result.ok) {
@@ -322,24 +336,28 @@ export function createApi(deps: UiDeps): (req: ApiRequest) => Promise<ApiRespons
     const allowTracked = optBool(body, "allowTracked");
     const ctx: PlanContext = { env: deps.env, runId: core.newRunId(), replace };
     let plan: SkillPlan;
+    let inv: Inventory;
     if (action === "restore") {
       for (const k of ["entry", "to", "in", "via"]) if (body[k] !== undefined) throw bad(`restore takes no ${k}`);
       const runId = body["runId"];
       if (typeof runId !== "string" || !RUN_ID_RE.test(runId)) throw bad("runId must be a run id from /api/runs");
-      plan = core.planRestore(await core.readJournal(deps.env, runId), ctx);
+      const journal = await core.readJournal(deps.env, runId);
+      inv = await core.discover(deps.discoverOpts, deps.env);
+      plan = core.planRestore(journal, ctx);
     } else {
       if (body["runId"] !== undefined) throw bad(`${action} takes no runId`);
       const id = body["entry"];
       if (typeof id !== "string" || !ID_RE.test(id)) throw bad("entry must be a 12-hex entry id");
-      const inv = await core.discover(deps.discoverOpts, deps.env);
-      entryOf(inv, id);
+      inv = await core.discover(deps.discoverOpts, deps.env);
+      const entry = entryOf(inv, id);
       if (action === "move" || action === "copy") {
         for (const k of ["in", "via"]) if (body[k] !== undefined) throw bad(`${action} takes no ${k}`);
         const to = targetOf(inv, body["to"]);
         plan = action === "move" ? core.planMove(inv, id, to, ctx) : core.planCopy(inv, id, to, ctx);
       } else {
         if (body["to"] !== undefined) throw bad(`${action} takes no to`);
-        const where = body["in"];
+        // Optional, with the CLI's default: project for a repo skill, else personal.
+        const where = body["in"] ?? defaultIn(entry);
         if (where !== "personal" && where !== "project") throw bad("in must be personal or project");
         if (action === "disable") {
           const via = body["via"] ?? "override";
@@ -352,7 +370,9 @@ export function createApi(deps: UiDeps): (req: ApiRequest) => Promise<ApiRespons
       }
     }
     if (typeof plan.id !== "string" || !PLAN_ID_RE.test(plan.id)) throw new HttpError(500, UI_CODES.internal, "the plan has no usable id");
-    return allowTracked ? downgradeTracked(plan) : plan;
+    // Exactly what the CLI does before showing or applying a plan (src/cli/skills/write-common.ts `finishWrite`).
+    const cwds = deps.cwds ?? [toNative(deps.discoverOpts.cwd, deps.env.platform)];
+    return core.checkPlan(plan, inv, deps.env, { cwds, allowTracked });
   }
 }
 
@@ -443,12 +463,4 @@ export function sinceOf(v: string | null, nowMs: number): Date | undefined {
     if (!Number.isNaN(d.getTime()) && d.getMonth() === Number(date[2]) - 1) return d;
   }
   throw bad("since must be YYYY-MM-DD or a number of days such as 30d");
-}
-
-/** `allowTracked`: `E-SKILL-TRACKED` becomes `W-SKILL-TRACKED` (the CLI's `--allow-tracked`). */
-function downgradeTracked(plan: SkillPlan): SkillPlan {
-  const diagnostics: Diagnostic[] = plan.diagnostics.map((d) =>
-    d.code === "E-SKILL-TRACKED" ? { ...d, code: "W-SKILL-TRACKED", severity: "warning" } : d,
-  );
-  return { ...plan, diagnostics, blocked: diagnostics.some((d) => d.severity === "error") };
 }
