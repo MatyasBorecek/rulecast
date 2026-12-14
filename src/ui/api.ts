@@ -228,7 +228,10 @@ export function createApi(deps: UiDeps): (req: ApiRequest) => Promise<ApiRespons
             command = "skills list";
             onlyQuery(req, ["repo"], segs, 2);
             const { inv, res } = await view(core, req);
-            return ok(command, core.listDoc(inv, res));
+            // The CLI lists the whole inventory. The UI shows the selected folder and its shadowed copies.
+            const ids = new Set(res.skills.flatMap((skill) => [skill.winner, ...skill.shadowed]));
+            const entries = inv.entries.filter((entry) => ids.has(entry.id));
+            return ok(command, core.listDoc({ ...inv, entries }, res));
           }
           case "skills": {
             command = "skills show";

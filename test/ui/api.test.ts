@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
 import { SkillsError } from "../../src/skills/errors.js";
+import { resolve } from "../../src/skills/resolve.js";
+import { listDoc } from "../../src/skills/views.js";
 import { toNative } from "../../src/skills/paths.js";
 import { SKILLS_SCHEMA } from "../../src/skills/model.js";
 import type { DiscoverOptions, Inventory, PlanAction, RepoRef, SkillPlan, SkillsEnv } from "../../src/skills/model.js";
@@ -132,6 +134,24 @@ const doc = (r: ApiResponse) => r.body as unknown as Doc;
 const planOf = (r: ApiResponse) => (doc(r).data as { plan: SkillPlan }).plan;
 
 describe("S12 API routes", () => {
+  it("limits inventory to the selected repository while keeping personal and shadowed skills", async () => {
+    const personal = makeEntry({ name: "deploy" });
+    const projects = REPOS.map(({ root }) => makeEntry({
+      name: "deploy", scope: "project", repo: root, root: `${root}/.claude/skills`,
+    }));
+    const inv = makeInventory([personal, ...projects], [], { repos: REPOS });
+    const core = { ...fakeCore(inv).core, resolve, listDoc };
+    const api = createApi({ env: ENV, discoverOpts: OPTS, token: "t1", core });
+    for (const [index, repo] of REPOS.entries()) {
+      const query = new URLSearchParams({ repo: repo.id });
+      const response = await api({ method: "GET", path: "/api/inventory", query });
+      const skills = doc(response).data?.["skills"] as ReturnType<typeof listDoc>["skills"];
+      assert.deepEqual(skills.map((s) => s.id), [personal.id, projects[index]!.id]);
+      assert.equal(skills[1]!.shadowedBy, personal.id);
+    }
+    assert.equal(listDoc(inv, resolve(inv, OPTS.cwd)).skills.length, 3);
+  });
+
   it("serves the read routes with envelopes", async () => {
     const s = setup();
     const repos = await s.call("GET", "/api/repos");
