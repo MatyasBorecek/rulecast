@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
 import { SkillsError } from "../../src/skills/errors.js";
+import { doctor } from "../../src/skills/doctor.js";
 import { resolve } from "../../src/skills/resolve.js";
 import { listDoc } from "../../src/skills/views.js";
 import { toNative } from "../../src/skills/paths.js";
@@ -134,6 +135,22 @@ const doc = (r: ApiResponse) => r.body as unknown as Doc;
 const planOf = (r: ApiResponse) => (doc(r).data as { plan: SkillPlan }).plan;
 
 describe("S12 API routes", () => {
+  it("keeps global and selected repo diagnostics in Skills and Doctor", async () => {
+    const paths = [REPOS[0]!.root, REPOS[1]!.root + "/.claude/skills", ENV.claudeHome + "/skills"];
+    const diagnostics = paths.map((path) => ({ code: "W-SCAN-TRUNCATED", severity: "warning" as const, path, message: "partial" }));
+    const inv = makeInventory([], [], { repos: REPOS, diagnostics });
+    const core = { ...fakeCore(inv).core, resolve, listDoc, doctor };
+    const api = createApi({ env: ENV, discoverOpts: OPTS, token: "t1", core });
+    for (const [index, repo] of REPOS.entries()) {
+      const query = new URLSearchParams({ repo: repo.id });
+      for (const [path, field] of [["/api/inventory", "diagnostics"], ["/api/doctor", "findings"]] as const) {
+        const response = await api({ method: "GET", path, query });
+        assert.deepEqual(doc(response).data?.[field], [diagnostics[index], diagnostics[2]]);
+      }
+    }
+    assert.equal(inv.diagnostics.length, 3);
+  });
+
   it("limits inventory to the selected repository while keeping personal and shadowed skills", async () => {
     const personal = makeEntry({ name: "deploy" });
     const projects = REPOS.map(({ root }) => makeEntry({

@@ -8,7 +8,7 @@ import type { DiscoverOptions, Inventory, PosixPath, Scope, SkillEntry, SkillsEn
 import { SKILLS_SCHEMA } from "./model.js";
 import { discoverPlugins } from "./plugins.js";
 import { knownRepos } from "./repos.js";
-import { SCAN_LIMITS, scanSkillsDirFull } from "./scan.js";
+import { newRootState, SCAN_LIMITS, scanSkillsDirFull, tick } from "./scan.js";
 import { readEnabledPlugins, readOverrides } from "./settings.js";
 import { toNative } from "./paths.js";
 
@@ -23,15 +23,8 @@ const parentOf = (p: PosixPath): PosixPath => {
 /** Dirs below `repoRoot` that hold `.claude/skills`, as repo-relative POSIX paths (bounded walk; no links followed). */
 async function nestedSkillDirs(repoRoot: PosixPath, diags: Diagnostic[]): Promise<string[]> {
   const found: string[] = [];
-  const start = Date.now();
-  let seen = 0;
-  let truncated = false;
+  const state = newRootState(repoRoot);
   const walk = async (rel: string, depth: number): Promise<void> => {
-    if (truncated) return;
-    if (depth > SCAN_LIMITS.maxDepth) {
-      truncated = true;
-      return;
-    }
     let ents;
     try {
       ents = await readdir(toNative(rel === "" ? repoRoot : `${repoRoot}/${rel}`), { withFileTypes: true });
@@ -43,19 +36,27 @@ async function nestedSkillDirs(repoRoot: PosixPath, diags: Diagnostic[]): Promis
       if (!e.isDirectory()) continue;
       const n = e.name;
       if (n.startsWith(".") || n === "node_modules" || n.startsWith(TMP_PREFIX)) continue;
-      if (++seen > SCAN_LIMITS.maxEntries || Date.now() - start >= SCAN_LIMITS.maxMs) {
-        truncated = true;
+      if (!tick(state)) return;
+      // Only flag depth if an eligible child actually lies beyond the limit.
+      if (depth > SCAN_LIMITS.maxDepth) {
+        state.reasons.add("depth");
         return;
       }
       const r = rel === "" ? n : `${rel}/${n}`;
       if (await isDir(toNative(`${repoRoot}/${r}/.claude/skills`))) found.push(r);
       await walk(r, depth + 1);
-      if (truncated) return;
+      if (state.stopped) return;
     }
   };
   await walk("", 1);
-  if (truncated) {
-    diags.push({ code: "W-SCAN-TRUNCATED", severity: "warning", message: `search for nested .claude/skills under ${repoRoot} stopped at a limit; the result is partial`, path: repoRoot, hint: "narrow the scan" });
+  if (state.reasons.size) {
+    const limits = { depth: `depth (${SCAN_LIMITS.maxDepth})`, entries: `entries (${SCAN_LIMITS.maxEntries})`, time: `time (${SCAN_LIMITS.maxMs} ms)` };
+    const reasons = [...state.reasons].map((reason) => limits[reason]).join(", ");
+    diags.push({
+      code: "W-SCAN-TRUNCATED", severity: "warning", path: repoRoot,
+      message: `Partial search for nested .claude/skills under ${repoRoot}. Scan limits reached: ${reasons}.`,
+      hint: "scan a smaller directory or add the nested project as a separate target",
+    });
   }
   return found;
 }

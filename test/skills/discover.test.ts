@@ -104,6 +104,32 @@ test("T-SKL-01 each scope is discovered, plugins via installPath, synced and ski
   assert.ok(i.repos.some((x) => x.root === toPosix(r)));
 });
 
+test("nested discovery skips only over-depth branches and reports the limiting budget", async (t) => {
+  const e = await setup(t);
+  const deep = "a/".repeat(SCAN_LIMITS.maxDepth);
+  const r = await repo(e, "depth", {
+    [`${deep}.claude/skills/edge/SKILL.md`]: skillMd("edge", "At limit."),
+    [`${deep}extra/.claude/skills/beyond/SKILL.md`]: skillMd("beyond", "Too deep."),
+    "z/.claude/skills/later/SKILL.md": skillMd("later", "Later sibling."),
+  });
+  const i = await inv(e, r);
+  assert.deepEqual(names(i, "project").sort(), [`${deep.slice(0, -1)}:edge`, "z:later"]);
+  const warnings = i.diagnostics.filter((d) => d.code === "W-SCAN-TRUNCATED");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!.message, /depth/);
+  const saved = { ...SCAN_LIMITS };
+  try {
+    for (const [limit, reason] of [["maxEntries", "entries"], ["maxMs", "time"]] as const) {
+      Object.assign(SCAN_LIMITS, saved, { [limit]: 0 });
+      const limited = await inv(e, r);
+      assert.deepEqual(names(limited, "project"), []);
+      assert.ok(limited.diagnostics.some((d) => d.path === limited.repos[0]!.root && d.message.includes(reason)));
+    }
+  } finally {
+    Object.assign(SCAN_LIMITS, saved);
+  }
+});
+
 test("T-SKL-02 nested skills are namespaced and the walk goes from cwd to the toplevel", async (t) => {
   const e = await setup(t);
   const r = await repo(e, "acme-web", {

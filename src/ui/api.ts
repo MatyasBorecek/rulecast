@@ -5,6 +5,7 @@ import { isSkillsError } from "../skills/errors.js";
 import { errDoc, okDoc } from "../skills/envelope.js";
 import { toNative } from "../skills/paths.js";
 import { defaultIn } from "../skills/plan.js";
+import { repoOfCwd } from "../skills/resolve.js";
 import type {
   ApplyResult,
   BudgetSettings,
@@ -228,10 +229,7 @@ export function createApi(deps: UiDeps): (req: ApiRequest) => Promise<ApiRespons
             command = "skills list";
             onlyQuery(req, ["repo"], segs, 2);
             const { inv, res } = await view(core, req);
-            // The CLI lists the whole inventory. The UI shows the selected folder and its shadowed copies.
-            const ids = new Set(res.skills.flatMap((skill) => [skill.winner, ...skill.shadowed]));
-            const entries = inv.entries.filter((entry) => ids.has(entry.id));
-            return ok(command, core.listDoc({ ...inv, entries }, res));
+            return ok(command, core.listDoc(folderInventory(inv, res), res));
           }
           case "skills": {
             command = "skills show";
@@ -253,7 +251,7 @@ export function createApi(deps: UiDeps): (req: ApiRequest) => Promise<ApiRespons
             command = "skills doctor";
             onlyQuery(req, ["repo"], segs, 2);
             const { inv, res } = await view(core, req);
-            return ok(command, { ...core.doctor(inv, res), strict: false });
+            return ok(command, { ...core.doctor(folderInventory(inv, res), res), strict: false });
           }
           case "cost": {
             command = "skills cost";
@@ -417,6 +415,17 @@ function entryOf(inv: Inventory, id: string): SkillEntry {
   const entry = inv.entries.find((e) => e.id === id);
   if (!entry) throw new HttpError(404, "E-SKILL-NOT-FOUND", "no skill with this id in the inventory");
   return entry;
+}
+
+/** Keep the folder's resolved copies and any diagnostics not owned by another repo. */
+function folderInventory(inv: Inventory, res: ResolveResult): Inventory {
+  const ids = new Set(res.skills.flatMap((skill) => [skill.winner, ...skill.shadowed]));
+  const entries = inv.entries.filter((entry) => ids.has(entry.id));
+  const diagnostics = inv.diagnostics.filter((d) => {
+    const owner = d.path && repoOfCwd(inv, d.path);
+    return !owner || owner === res.repo;
+  });
+  return { ...inv, entries, diagnostics };
 }
 
 /** Root of the repo with id `id`; undefined when no id is given. */
