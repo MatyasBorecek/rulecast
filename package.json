@@ -29,6 +29,9 @@
     "clean": "node scripts/clean.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "npm run clean && tsc -p tsconfig.build.json && node scripts/copy-static.mjs",
+    "prepare": "npm run build",
+    "rulecast": "node dist/cli.js",
+    "ui": "node dist/cli.js ui --open",
     "test": "node scripts/run-tests.mjs",
     "prepublishOnly": "npm run typecheck && npm run build && npm test"
   },

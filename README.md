@@ -29,6 +29,25 @@ npx rulecast check ../my-app       # exit 0: in parity, 1: drift, 2: error
 `.git/info/exclude`. Edit a file under `ai-rules/rulecast-source/`, run `sync` again, and every target follows.
 To see all of it working on two throwaway repos, use [examples/](examples/).
 
+## Run from a clone
+
+Until the first npm release, run rulecast from a checkout. `npm ci` also builds it (the `prepare` script).
+
+```sh
+git clone https://github.com/MatyasBorecek/rulecast.git
+cd rulecast
+npm ci                             # install and build
+npm run ui                         # open the local skills page in your browser
+npm run rulecast -- skills list    # any other command: npm run rulecast -- <command> [options]
+```
+
+For a global command, run `npm link` in the clone once. After `git pull`, run `npm run build` again.
+
+The skills commands and the page show your personal skills, plugins and the repo of the working directory. `npm run`
+starts in the clone, so point it at your work with `--cwd`: `npm run ui -- --cwd ../my-app`. To cover more repos, pass
+`--root <dir>` to a `skills` command, or put a `rulecast.config.json` with `targets` in a parent folder of your
+checkouts ([Many repos](#many-repos-the-workspace-config)); a config without `source` is enough for the inventory.
+
 ## How it works
 
 **Source.** A folder with `rules/`, `skills/`, `agents/` and `docs/` (all optional). Rules are Markdown with a small
