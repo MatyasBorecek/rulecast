@@ -1079,6 +1079,7 @@ on Windows, macOS and Linux.
 | S10 | skill moves and toggles, 1.2.0 (planned) | §17.6, §17.9, §17.10 | §17.17 q. 1–3 |
 | S11 | skill usage report, experimental, 1.3.0 (planned) | §17.11 | §17.17 q. 5 |
 | S12 | local UI, experimental, 1.4.0 (planned) | §17.12 | contract only (fixtures via `makeInventory`) |
+| S13 | `audit` and `repeats`, experimental (planned) | §18 | the transcript reader of §17.11 |
 
 ---
 
@@ -2000,3 +2001,110 @@ Deliberate deviations of the skills commands from the conventions above; everyth
   as §5 and §11.1 do: skills span repos and the home dir, and nothing of the state lives in a repo.
 - **`--dry-run`** on the skills write commands is their own option (§17.6); like §11 it writes nothing, and a blocked
   plan still exits 2.
+
+---
+
+## 18. Transcript reports: `audit` and `repeats` (S13, experimental)
+
+Status: **decided 2026-12-26**, unreleased. Skills and rules only help when their owner sees what goes wrong. Two gaps
+motivated this section: an instruction typed again and again for months before it became a rule, and a bad setting that
+ran for days because nothing showed its effect. Both are visible in the local Claude Code transcripts.
+
+- `rulecast audit` answers "how did my sessions go, and is it better or worse than before?"
+- `rulecast repeats` answers "what do I keep typing that should be a rule, a hook or a skill?"
+
+Additive: two new top-level commands; no existing command, flag, exit code or `--json` field changes (§11). Both follow
+§17.11: experimental label on every run, `I-USAGE-EXPERIMENTAL` and `W-USAGE-FORMAT` on stderr only, no network, nothing
+written to disk, exit 0 (2 on a usage or run error). `--json` uses the envelope of §17.7 with `command: "audit"` or
+`"repeats"` and `experimental: true`; the documents are not frozen while the label stands.
+
+### 18.1 One reader
+
+`src/skills/transcripts.ts` stays the only code that opens transcripts. `readTranscripts(env, {since}, visitor)` lists
+the files, skips those with an mtime before the window, reads bounded lines (1 MiB cap, last partial line ignored),
+counts files, lines and skipped lines, and hands every line to a visitor. `skills usage`, `audit` and `repeats` are
+three visitors. The reader also covers `<session>/subagents/**/*.jsonl` (subagents started by a workflow sit one or two
+folders deeper); this makes `skills usage` counts more complete.
+
+A visitor returns `"skip"` for a line it does not understand and never throws. Unknown line types, missing fields and
+fields of a wrong type are ignored field by field.
+
+**Copied history.** A forked or resumed session starts with a copy of its parent's lines, which keep their `uuid` and
+`sessionId`. Both reports count a `uuid` once and attribute a line to its own `sessionId`, else to the file's session.
+
+### 18.2 The window
+
+| Option | Meaning |
+|---|---|
+| `--since <YYYY-MM-DD\|Nd>` | start, as in §17.11 (a date is local midnight). Default `30d` for `audit`, everything for `repeats` |
+| `--until <YYYY-MM-DD\|Nd>` | end, exclusive; a date means the end of that local day. Default and upper bound: now |
+
+`--since` not before `--until` is `E-USAGE`. `audit` compares the window with the **previous period of the same length**,
+which ends where the window starts. Claude Code deletes transcripts after `cleanupPeriodDays` (default 30), so the
+previous period is often incomplete: the report prints the oldest line it saw, says so when that lies inside the previous
+period, and reports `previous: null` when the period holds nothing.
+
+### 18.3 `rulecast audit`
+
+| Part | Definition |
+|---|---|
+| sessions | main transcripts with an assistant message or a typed prompt in the period; `interactive` = at least one typed prompt |
+| context at start | input + cache read + cache write tokens of the session's first assistant message, counted in the period that holds that message. A fork starts with its parent's context, so it has no start value |
+| context at peak | the largest such sum in the period (main transcript only) |
+| compactions | `compact_boundary` lines, automatic and manual, by month (UTC) and by size before compaction rounded to 50k tokens |
+| cost | Claude Code's own `cost-state` totals (API-equivalent USD, not a bill). A total is cumulative and has no time of its own: each increase counts at the time of the line before it, a fork counts only what it added to its parent. Sessions without a total are counted, not estimated |
+| tool errors | `tool_result` with `is_error`, by kind (first matching pattern of a fixed list) and by tool; subagents included |
+| unchecked commits | sessions with at least 3 edits of code files that ran `git commit` and no test, lint, type check or build command. AI configuration (`.claude/`) and temp folders are not code. A check run by a hook, an IDE or CI is invisible here |
+
+Distributions are median, p75, p90 and maximum (nearest rank). The human report is a comparison table, then the
+compactions, the error kinds, the ten most expensive sessions and the unchecked commits.
+
+**Privacy.** The document holds numbers, fixed labels, tool names, project folder names, session ids and times. Prompt
+text, commands, paths, tool output and session titles never leave the collector. A session id is needed to act on a
+finding (`claude --resume <id>`).
+
+### 18.4 `rulecast repeats`
+
+Local and deterministic: no model, no network, the same input gives the same output.
+
+1. **Typed text only.** Kept: `user` lines of main transcripts typed by a person. Dropped: subagents, meta and compact
+   summary lines, lines whose `origin` is not a person, briefs and messages of other sessions. Cut out of what is left:
+   spans Claude Code marks as written by others, injected blocks (`<system-reminder>`, `<pasted_content>`, ...), code
+   fences and quoted lines. `audit` counts prompts with the same function.
+2. **Clauses.** The text is split at line ends, sentence ends and commas. Questions, very long clauses and code-like
+   clauses are dropped.
+3. **Terms.** Words are folded (case, diacritics), stripped of common Czech and English endings and mapped through a
+   small bilingual lexicon: actions ("write, post, comment", "commit", "test"), style ("briefly", "in Czech"), well-known
+   services and stop words. Misspellings map to the nearest lexicon word or frequent word within one edit (insert,
+   delete, replace, swap). A negation ("do not", "never", Czech `ne-`, `nic`, `bez`) turns the clause into a prohibition.
+4. **Groups.** A clause belongs to every pair of its terms, with its polarity. The pair found in most sessions becomes a
+   candidate and takes its clauses; this repeats until no pair reaches `--min-sessions` (default 3). A request needs an
+   action or style term, so topics alone never group.
+5. **Suggestion.** A prohibition of an action a hook can block (writing to a service, commit, push, delete) is a `hook`;
+   any other prohibition and every style or "always" instruction is a `rule`; a repeated request is a `skill`.
+
+Each candidate has a representative text, up to three other wordings, the count of prompts and sessions and the first
+and last date. Texts are the user's own words: they are printed, never stored, and anything that looks like a
+credential is replaced by `[redacted]` first. The suggestion is a hint; rulecast writes no rule by itself.
+
+### 18.5 Encoding of instruction files (`skills doctor`)
+
+An `AGENTS.md` or rule file saved as UTF-16 or holding NUL bytes is loaded as noise or not at all, silently. `skills
+doctor` therefore checks, for every known repo and the personal scope, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
+`.claude/CLAUDE.md`, `.claude/rules/**/*.md`, `.cursor/rules/**/*.mdc`, `.github/copilot-instructions.md` and
+`.github/instructions/**/*.md`. A UTF-16 byte order mark, a NUL byte or invalid UTF-8 is `W-FILE-ENCODING` (warning).
+Only the encoding is looked at, never the content; links are not followed; the walk limits of §17.3 apply. Hooks and MCP
+configuration are not checked (roadmap).
+
+### 18.6 Modules and tests
+
+| Path | Notes |
+|---|---|
+| `src/skills/transcripts.ts` | the reader (18.1), I/O |
+| `src/insights/line.ts`, `window.ts`, `audit.ts`, `repeats.ts`, `lexicon.ts` | pure (purity test) |
+| `src/skills/instruction-files.ts` | 18.5, I/O |
+| `src/cli/audit.ts`, `src/cli/repeats.ts` | commands |
+
+Tests use synthetic transcripts only: copied history, period boundaries, cost increases, broken lines, a privacy canary
+(as T-SKL-24), Czech and English variants with typos that must form one candidate, unrelated prompts that must not, and
+injected text that must never appear.
