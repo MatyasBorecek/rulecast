@@ -1,7 +1,8 @@
 // Owner: S9.
-import { addBudgetFinding, doctor } from "../../skills/doctor.js";
+import { addBudgetFinding, addFindings, doctor } from "../../skills/doctor.js";
 import { cost } from "../../skills/cost.js";
 import { okDoc, jsonLine } from "../../skills/envelope.js";
+import { instructionFileFindings } from "../../skills/instruction-files.js";
 import { DEFAULT_CONTEXT_TOKENS } from "./cost.js";
 import { readBudget } from "../../skills/settings.js";
 import type { DoctorDoc } from "../../skills/model.js";
@@ -12,9 +13,9 @@ import { skillsContext } from "./context.js";
 
 /** `rulecast skills doctor`: DoctorReport + strict; exit 0, 1 on an error finding (or a warning with --strict), 2 on error. */
 export async function runSkillsDoctor(parsed: Run, io: CliIo): Promise<number> {
-  const { env, inv, res } = await skillsContext(parsed, io);
-  const budget = await readBudget(env, io.env, res.repo);
-  const report = addBudgetFinding(doctor(inv, res), cost(inv, res, DEFAULT_CONTEXT_TOKENS, budget));
+  const { env, opts, inv, res } = await skillsContext(parsed, io);
+  const [budget, files] = await Promise.all([readBudget(env, io.env, res.repo), instructionFileFindings(inv, opts.scopes)]);
+  const report = addBudgetFinding(addFindings(doctor(inv, res), files), cost(inv, res, DEFAULT_CONTEXT_TOKENS, budget));
   const strict = parsed.options["strict"] === true;
   const failed = report.counts.error > 0 || (strict && report.counts.warning > 0);
   if (parsed.global.json) {

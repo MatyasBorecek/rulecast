@@ -57,17 +57,21 @@ export function doctor(inv: Inventory, res: ResolveResult): DoctorReport {
   return { findings, counts: counts(findings) };
 }
 
+/** Adds findings that did not come from the inventory. Returns a new report. */
+export function addFindings(report: DoctorReport, more: SkillFinding[]): DoctorReport {
+  const findings = [...report.findings, ...more];
+  return { findings, counts: counts(findings) };
+}
+
 /** Adds `W-SKILL-BUDGET` when the start-up listing is over the budget. Returns a new report. */
 export function addBudgetFinding(report: DoctorReport, c: CostReport): DoctorReport {
   if (!c.overBudget) return report;
-  const findings: SkillFinding[] = [
-    ...report.findings,
+  return addFindings(report, [
     {
       code: "W-SKILL-BUDGET",
       severity: "warning",
       message: `the skill listing needs ${c.usedChars} characters but the budget is ${c.budgetChars}${c.budgetEstimated ? " (estimated)" : ""}`,
       hint: "disable or shorten descriptions; see `rulecast skills cost`",
     },
-  ];
-  return { findings, counts: counts(findings) };
+  ]);
 }

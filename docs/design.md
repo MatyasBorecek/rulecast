@@ -1577,6 +1577,7 @@ reused as they are: `E-TARGET-MISSING`, `E-TARGET-NOT-ROOT` (a `--to` path that 
 | `W-SKILL-ENCODING` | W | S9 | `SKILL.md` not valid UTF-8, or has a UTF-16 BOM; read without metadata |
 | `W-SKILL-BUDGET` | W | S9 | listing over the budget in the `--cwd` view |
 | `W-SCAN-TRUNCATED` | W | S9 | a walk limit (depth, entries, time) was hit; result partial |
+| `W-FILE-ENCODING` | W | S13 | an instruction file (`CLAUDE.md`, `AGENTS.md`, a rule file) is UTF-16, holds NUL bytes or is not valid UTF-8 (§18.5) |
 | `W-SKILL-PROMOTE-SHADOWS` | W | S10 | the new personal copy will shadow project skills of that name; repos listed |
 | `W-SKILL-OVERRIDE-NAME-WIDE` | W | S10 | the override affects more than one entry |
 | `W-SKILL-OVERRIDE-MASKED` | W | S10 | another settings layer still decides the result for an affected repo |
@@ -2096,8 +2097,10 @@ An `AGENTS.md` or rule file saved as UTF-16 or holding NUL bytes is loaded as no
 doctor` therefore checks, for every known repo and the personal scope, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
 `.claude/CLAUDE.md`, `.claude/rules/**/*.md`, `.cursor/rules/**/*.mdc`, `.github/copilot-instructions.md` and
 `.github/instructions/**/*.md`. A UTF-16 byte order mark, a NUL byte or invalid UTF-8 is `W-FILE-ENCODING` (warning).
-Only the encoding is looked at, never the content; links are not followed; the walk limits of §17.3 apply. Hooks and MCP
-configuration are not checked (roadmap).
+The personal scope is `~/.claude/CLAUDE.md` and `~/.claude/rules/**/*.md`; `--scope` applies. Only the encoding is looked
+at, never the content; links are not followed; the walk limits of §17.3 apply; a file over 1 MiB is judged by its first
+MiB. Like the listing budget, this is a check of the command and not of the UI page. Hooks and MCP configuration are not
+checked (roadmap).
 
 ### 18.6 Modules and tests
 

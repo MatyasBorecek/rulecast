@@ -58,6 +58,8 @@ milestones (S3 to S5) and are folded into this entry.
   worded differently or misspelled (Czech and English), as candidates for a rule, hook or skill, with the number of
   prompts and sessions and the first and last date (`--since`, `--until`, `--min-sessions`, `--json`). Local and
   deterministic: no model, no network; text injected by tools or other sessions is left out and credentials are redacted.
+- `rulecast skills doctor` also checks the encoding of `CLAUDE.md`, `AGENTS.md`, Copilot instructions and rule files in
+  every known repo and the personal scope: UTF-16, NUL bytes or invalid UTF-8 is `W-FILE-ENCODING` (warning).
 - `rulecast skills usage` also reads the transcripts of subagents started by a workflow, so counts can be higher.
 
 ### Fixed
