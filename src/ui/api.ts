@@ -5,7 +5,7 @@ import { isSkillsError } from "../skills/errors.js";
 import { errDoc, okDoc } from "../skills/envelope.js";
 import { toNative } from "../skills/paths.js";
 import { defaultIn } from "../skills/plan.js";
-import { repoOfCwd } from "../skills/resolve.js";
+import { isAncestorOrEqual, repoOfCwd } from "../skills/resolve.js";
 import type {
   ApplyResult,
   BudgetSettings,
@@ -422,6 +422,8 @@ function folderInventory(inv: Inventory, res: ResolveResult): Inventory {
   const ids = new Set(res.skills.flatMap((skill) => [skill.winner, ...skill.shadowed]));
   const entries = inv.entries.filter((entry) => ids.has(entry.id));
   const diagnostics = inv.diagnostics.filter((d) => {
+    // The personal scope belongs to every view, also when the home folder is itself a known repo (dotfiles, `--root ~`).
+    if (d.path && isAncestorOrEqual(inv.claudeHome, d.path)) return true;
     const owner = d.path && repoOfCwd(inv, d.path);
     return !owner || owner === res.repo;
   });

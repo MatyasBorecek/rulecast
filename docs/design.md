@@ -1357,7 +1357,9 @@ read.
    directory: it is followed and recorded as `linkedTo`. Any other link or special file inside a skill sets
    `hasLinks: true` and is hashed as `symlink:<target>` (never followed).
 2. Track visited directories by dev+ino. Skip `.git`, `node_modules` and `.rulecast-tmp-*`.
-3. Limits per root: depth 6, 200,000 entries, 10 s. Hitting one gives `W-SCAN-TRUNCATED` and a partial result.
+3. Limits per root: depth 6, 200,000 entries, 10 s. Hitting one gives `W-SCAN-TRUNCATED`, which names the limit, and a
+   partial result. The depth limit cuts only the branch that is too deep: its siblings are still searched. The entry
+   and time limits stop the whole walk.
    Unreadable entries are counted in one `I-SKILL-UNREADABLE` per root.
 4. Read only `SKILL.md`, command files, settings files, rulecast manifests, `installed_plugins.json` and plugin
    manifests. Every other file is only hashed and counted. Nothing from a skill is ever executed.
@@ -1428,7 +1430,8 @@ Shared helpers (contract, implemented): `skillTreeHash` and `skillRawTreeHash` (
 4. Apply the effective override (below) to get `visibility`.
 
 `list` and `doctor` report the whole inventory (every known repo); `show`, `cost` and the shadowing checks of
-`move`/`copy` use the `--cwd` view.
+`move`/`copy` use the `--cwd` view. The UI pages for both show one repo only (§17.12), so `W-SKILL-DRIFT` and
+`I-SKILL-DUPLICATE` between two repos appear in the CLI, not in the UI.
 
 **Overrides are name-wide.** A `skillOverrides` entry matches by name, not by scope or path, so `disable deploy`
 affects every skill named `deploy` that the written file applies to; `disable` warns `W-SKILL-OVERRIDE-NAME-WIDE` when
@@ -1804,10 +1807,10 @@ run's inventory; an unknown id is 404. Bodies are the same `OkDoc`/`ErrDoc` the 
 |---|---|
 | `POST /api/session` `{code}` | `{token}` (no token required) |
 | `GET /api/repos` | known repos with ids |
-| `GET /api/inventory?repo=<id>` | `ListDoc` |
+| `GET /api/inventory?repo=<id>` | `ListDoc` of the entries visible in that repo, shadowed copies included, and of the diagnostics no other repo owns |
 | `GET /api/skills/<id>?repo=<id>` | `ShowDoc` |
 | `GET /api/skills/<id>/skill-md` | `SKILL.md` text, truncated to 256 KiB; `text/plain; charset=utf-8`, not an envelope |
-| `GET /api/doctor?repo=<id>` | doctor document |
+| `GET /api/doctor?repo=<id>` | doctor document over the same entries and diagnostics |
 | `GET /api/cost?repo=<id>&context=<n>` | cost document |
 | `GET /api/usage?since=<date\|Nd>` | usage document; uses the usage cache like `rulecast skills usage`, so it writes under the cache dir |
 | `GET /api/runs` | `RunsDoc` |

@@ -151,6 +151,18 @@ describe("S12 API routes", () => {
     assert.equal(inv.diagnostics.length, 3);
   });
 
+  it("keeps personal diagnostics when the home folder is itself a known repository", async () => {
+    const home = ENV.claudeHome.slice(0, ENV.claudeHome.lastIndexOf("/"));
+    const repos: RepoRef[] = [...REPOS, { id: "0123456789ab", root: home, via: "root-scan", isGit: true }];
+    const at = (path: string) => ({ code: "W-SCAN-TRUNCATED", severity: "warning" as const, path, message: "partial" });
+    const personal = at(`${ENV.claudeHome}/skills`);
+    const inv = makeInventory([], [], { claudeHome: ENV.claudeHome, repos, diagnostics: [personal, at(`${home}/notes`)] });
+    const core = { ...fakeCore(inv).core, resolve, listDoc, doctor };
+    const api = createApi({ env: ENV, discoverOpts: OPTS, token: "t1", core });
+    const response = await api({ method: "GET", path: "/api/doctor", query: new URLSearchParams({ repo: REPOS[0]!.id }) });
+    assert.deepEqual(doc(response).data?.["findings"], [personal]);
+  });
+
   it("limits inventory to the selected repository while keeping personal and shadowed skills", async () => {
     const personal = makeEntry({ name: "deploy" });
     const projects = REPOS.map(({ root }) => makeEntry({
