@@ -1,4 +1,4 @@
-// Owner: S11. I/O side of `skills usage`.
+// Owner: S11. The only code that opens transcripts: I/O side of `skills usage`, `audit` and `repeats` (design §18.1).
 // No node:net / node:http / node:https (usage privacy, design §17.11).
 import { createHash } from "node:crypto";
 import { mkdir, open, readdir, readFile, stat } from "node:fs/promises";
@@ -84,10 +84,13 @@ export async function readBoundedLines(
   }
 }
 
-interface TranscriptFile {
+export interface TranscriptFile {
   path: string;
-  /** 12 hex of sha256 of the session id (file name, or the parent session folder for subagent files). */
+  /** File name, or the parent session folder for subagent files. */
+  sessionId: string;
+  /** 12 hex of sha256 of `sessionId`. */
   session: string;
+  subagent: boolean;
 }
 
 const sessionHash = (id: string): string => createHash("sha256").update(id, "utf8").digest("hex").slice(0, 12);
@@ -102,24 +105,91 @@ async function dirents(dir: string) {
   }
 }
 
-/** `<projects>/*\/*.jsonl` and `<projects>/*\/<session>\/subagents\/*.jsonl`. Links are not followed. */
+/** Subagents started by a workflow sit in `subagents/<kind>/<run>/`; deeper folders are not transcripts. */
+const SUBAGENT_DEPTH = 3;
+
+/** `<projects>/*\/*.jsonl` and `<projects>/*\/<session>\/subagents/**\/*.jsonl`. Links are not followed. */
 async function listTranscripts(projects: string): Promise<TranscriptFile[]> {
   const out: TranscriptFile[] = [];
+  const add = (path: string, sessionId: string, subagent: boolean) => out.push({ path, sessionId, session: sessionHash(sessionId), subagent });
+  const walkSub = async (dir: string, sessionId: string, depth: number): Promise<void> => {
+    for (const f of await dirents(dir)) {
+      if (f.isFile() && isTranscript(f.name)) add(join(dir, f.name), sessionId, true);
+      else if (f.isDirectory() && depth < SUBAGENT_DEPTH) await walkSub(join(dir, f.name), sessionId, depth + 1);
+    }
+  };
   for (const proj of await dirents(projects)) {
     if (!proj.isDirectory()) continue;
     const projDir = join(projects, proj.name);
     for (const e of await dirents(projDir)) {
-      if (e.isFile() && isTranscript(e.name)) {
-        out.push({ path: join(projDir, e.name), session: sessionHash(e.name.slice(0, -".jsonl".length)) });
-      } else if (e.isDirectory()) {
-        const sub = join(projDir, e.name, "subagents");
-        for (const f of await dirents(sub)) {
-          if (f.isFile() && isTranscript(f.name)) out.push({ path: join(sub, f.name), session: sessionHash(e.name) });
-        }
-      }
+      if (e.isFile() && isTranscript(e.name)) add(join(projDir, e.name), e.name.slice(0, -".jsonl".length), false);
+      else if (e.isDirectory()) await walkSub(join(projDir, e.name, "subagents"), e.name, 1);
     }
   }
   return out;
+}
+
+export interface ReadCounts {
+  /** Non-blank lines, oversized ones included. */
+  lines: number;
+  /** Lines the visitor did not understand, and oversized ones. */
+  skipped: number;
+}
+
+export interface TranscriptVisitor {
+  /** Known counts of an unchanged file: it is not opened and `end` is not called. */
+  cached?(f: TranscriptFile, size: number, mtimeMs: number): ReadCounts | undefined;
+  /** One non-blank line. Must not throw; `"skip"` means the line was not understood. */
+  line(line: string, f: TranscriptFile): unknown;
+  /** The file was read to its end, or (`undefined`) could not be opened or read: it is then not counted. */
+  end?(f: TranscriptFile, counts: ReadCounts | undefined): void;
+}
+
+export interface ReadStats {
+  filesRead: number;
+  linesRead: number;
+  linesSkipped: number;
+}
+
+/**
+ * Feeds every line of every transcript under `<claudeHome>/projects` to `visitor`, file by file in name order. Files
+ * whose mtime is before `since` are not read; an unreadable file is skipped.
+ */
+export async function readTranscripts(env: SkillsEnv, opts: { since?: Date }, visitor: TranscriptVisitor): Promise<ReadStats> {
+  const stats: ReadStats = { filesRead: 0, linesRead: 0, linesSkipped: 0 };
+  const count = (c: ReadCounts) => {
+    stats.filesRead++;
+    stats.linesRead += c.lines;
+    stats.linesSkipped += c.skipped;
+  };
+  for (const f of await listTranscripts(join(toNative(env.claudeHome, env.platform), "projects"))) {
+    let st;
+    try {
+      st = await stat(f.path);
+    } catch {
+      continue;
+    }
+    if (opts.since && st.mtimeMs < opts.since.getTime()) continue;
+    const known = visitor.cached?.(f, st.size, st.mtimeMs);
+    if (known) {
+      count(known);
+      continue;
+    }
+    const c: ReadCounts = { lines: 0, skipped: 0 };
+    try {
+      await readBoundedLines(f.path, (line) => {
+        if (line !== undefined && line.trim() === "") return;
+        c.lines++;
+        if (line === undefined || visitor.line(line, f) === "skip") c.skipped++;
+      });
+    } catch {
+      visitor.end?.(f, undefined);
+      continue;
+    }
+    count(c);
+    visitor.end?.(f, c);
+  }
+  return stats;
 }
 
 /* ---- cache ------------------------------------------------------------------------------------------------- */
@@ -164,62 +234,38 @@ async function loadCache(file: string, scope: string): Promise<Record<string, Ca
  * every name is unknown and there is nothing worth caching).
  */
 export async function readUsage(env: SkillsEnv, opts: { since?: Date; cache: boolean; inv?: Inventory }): Promise<UsageReport> {
-  const projects = join(toNative(env.claudeHome, env.platform), "projects");
-  const files = await listTranscripts(projects);
   const useCache = opts.cache && opts.inv !== undefined;
   const scope = cacheScope(opts.inv, opts.since);
   const cachePath = cacheFile(env);
   const cached = useCache ? await loadCache(cachePath, scope) : {};
   const fresh: Record<string, CachedFile> = {};
-
   const partials: UsagePartial[] = [];
-  let filesRead = 0;
-  let linesRead = 0;
-  let linesSkipped = 0;
+  let events: UsageEvent[] = [];
+  let key = "";
 
-  for (const f of files) {
-    let st;
-    try {
-      st = await stat(f.path);
-    } catch {
-      continue;
-    }
-    if (opts.since && st.mtimeMs < opts.since.getTime()) continue;
-    const key = cacheKey(f.path, st.size, st.mtimeMs);
-    const hit = cached[key];
-    if (hit) {
+  const stats = await readTranscripts(env, { ...(opts.since ? { since: opts.since } : {}) }, {
+    cached(f, size, mtimeMs) {
+      key = cacheKey(f.path, size, mtimeMs);
+      const hit = cached[key];
+      if (!hit) return undefined;
       fresh[key] = hit;
       partials.push(hit.partial);
-      filesRead++;
-      linesRead += hit.lines;
-      linesSkipped += hit.skipped;
-      continue;
-    }
-    const events: UsageEvent[] = [];
-    let skipped = 0;
-    let lines = 0;
-    try {
-      await readBoundedLines(f.path, (line) => {
-        if (line !== undefined && line.trim() === "") return;
-        lines++;
-        if (line === undefined) {
-          skipped++;
-          return;
-        }
-        const parsed = parseTranscriptLine(line, { session: f.session });
-        if (parsed === "skip") skipped++;
-        else events.push(...parsed);
-      });
-    } catch {
-      continue;
-    }
-    const partial = events.length > 0 ? summarizeEvents(events, opts.inv, opts.since) : emptyPartial();
-    filesRead++;
-    linesRead += lines;
-    linesSkipped += skipped;
-    partials.push(partial);
-    fresh[key] = { lines, skipped, partial };
-  }
+      return { lines: hit.lines, skipped: hit.skipped };
+    },
+    line(line, f) {
+      const parsed = parseTranscriptLine(line, { session: f.session });
+      if (parsed !== "skip") events.push(...parsed);
+      return parsed;
+    },
+    end(_f, counts) {
+      if (counts) {
+        const partial = events.length > 0 ? summarizeEvents(events, opts.inv, opts.since) : emptyPartial();
+        partials.push(partial);
+        fresh[key] = { ...counts, partial };
+      }
+      events = [];
+    },
+  });
 
   if (useCache) {
     try {
@@ -231,6 +277,5 @@ export async function readUsage(env: SkillsEnv, opts: { since?: Date; cache: boo
     }
   }
 
-  const report = buildReport(partials, opts.inv, opts.since);
-  return { ...report, filesRead, linesRead, linesSkipped };
+  return { ...buildReport(partials, opts.inv, opts.since), ...stats };
 }

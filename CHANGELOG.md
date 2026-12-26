@@ -50,6 +50,11 @@ milestones (S3 to S5) and are folded into this entry.
     after 30 minutes idle or 8 hours. A busy port fails with `E-UI-PORT` (exit 2).
   - New diagnostic codes, all registered in `SKILLS_CODES` (design 17.8): `E-USAGE`, `E-TEST-GUARD`,
     `I-SKILL-RECOVERED`, the `E-UI-*` HTTP codes and the skills codes listed there.
+- `rulecast audit` (experimental, design section 18), additive: compares a period of local Claude Code sessions with the
+  one before: sessions, context size at start and at peak, compactions by month and size, API-equivalent cost and the
+  most expensive sessions, tool errors by kind, and coding sessions that committed without running a check (`--since`,
+  `--until`, `--json`). Copied history of forked and resumed sessions is counted once.
+- `rulecast skills usage` also reads the transcripts of subagents started by a workflow, so counts can be higher.
 
 ### Fixed
 

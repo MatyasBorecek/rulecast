@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 
-export type CommandName = "sync" | "check" | "init" | "import" | "skills" | "ui";
-export const COMMANDS: readonly CommandName[] = ["sync", "check", "init", "import", "skills", "ui"];
+export type CommandName = "sync" | "check" | "init" | "import" | "skills" | "audit" | "ui";
+export const COMMANDS: readonly CommandName[] = ["sync", "check", "init", "import", "skills", "audit", "ui"];
 
 /** Subcommands of `rulecast skills`. Frozen with the skills contract; phases may not add any. */
 export type SkillsSub = "list" | "show" | "doctor" | "cost" | "move" | "copy" | "disable" | "enable" | "restore" | "usage";
@@ -56,6 +56,10 @@ export const COMMAND_OPTIONS: Record<CommandName, OptionTable> = {
   },
   // `skills` options live per subcommand in SKILLS_OPTIONS.
   skills: {},
+  audit: {
+    since: { type: "string", value: "date|Nd", help: "start: YYYY-MM-DD (local midnight) or N days ago (default: 30d)" },
+    until: { type: "string", value: "date|Nd", help: "end: YYYY-MM-DD (that day included) or N days ago (default: now)" },
+  },
   ui: {
     port: { type: "string", value: "n", help: "port on 127.0.0.1 (default: 0 = any free port)" },
     open: { type: "boolean", help: "open the page in the default browser" },
@@ -133,6 +137,7 @@ export const COMMAND_SUMMARY: Record<CommandName, { args: string; summary: strin
   init: { args: "[dir]", summary: "scaffold a source folder and config" },
   import: { args: "[repo]", summary: "turn an existing repo's native files into a source" },
   skills: { args: "<subcommand>", summary: "inventory and manage Claude Code skills" },
+  audit: { args: "", summary: "report how your Claude Code sessions went, against the period before (experimental)" },
   ui: { args: "", summary: "local web UI for skills (experimental)" },
 };
 
@@ -246,6 +251,15 @@ export function parseCommandLine(argv: readonly string[]): ParsedCommandLine {
   }
   if (command === "check" && typeof v["mode"] === "string" && !["stealth", "commit"].includes(v["mode"])) {
     return { kind: "usage-error", message: `--mode must be "stealth" or "commit" (got "${v["mode"]}")`, command };
+  }
+  if (command === "audit") {
+    if (parsed.positionals.length > 0) return { kind: "usage-error", message: `${command} takes no arguments`, command };
+    for (const name of ["since", "until"]) {
+      const value = v[name];
+      if (typeof value === "string" && !isSinceValue(value)) {
+        return { kind: "usage-error", message: `--${name} must be an ISO date (2026-01-31) or a number of days (30d) (got "${value}")`, command };
+      }
+    }
   }
   if (command === "ui") {
     if (parsed.positionals.length > 0) return { kind: "usage-error", message: "ui takes no arguments", command };

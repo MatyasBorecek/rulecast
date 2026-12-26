@@ -49,14 +49,14 @@ function reachable(rel: string): string[] {
       if (!spec.startsWith(".")) continue;
       const dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
       const target = join(dir, spec.replace(/\.js$/, ".ts")).split("\\").join("/");
-      if (target.startsWith("skills/") || target.startsWith("ui/")) queue.push(target);
+      if (/^(?:skills|ui|insights)\//.test(target)) queue.push(target);
     }
   }
   return [...seen];
 }
 
 test("pure skills modules do not touch fs or http, transitively", () => {
-  const pure = ["skills/resolve.ts", "skills/doctor.ts", "skills/cost.ts", "skills/views.ts", "skills/plan.ts", "skills/usage.ts", "ui/api.ts"];
+  const pure = ["skills/resolve.ts", "skills/doctor.ts", "skills/cost.ts", "skills/views.ts", "skills/plan.ts", "skills/usage.ts", "ui/api.ts", ...filesUnder("insights")];
   for (const f of pure) {
     for (const g of reachable(f)) {
       const bad = imports(g).filter((s) => ["fs", "fs/promises", "http"].includes(norm(s)));
@@ -65,8 +65,8 @@ test("pure skills modules do not touch fs or http, transitively", () => {
   }
 });
 
-test("usage and transcripts never reach the network", () => {
-  for (const f of ["skills/usage.ts", "skills/transcripts.ts"]) {
+test("usage, transcripts and the reports over them never reach the network", () => {
+  for (const f of ["skills/usage.ts", "skills/transcripts.ts", "cli/audit.ts", ...filesUnder("insights")]) {
     const bad = imports(f).filter((s) => ["net", "http", "https", "http2", "dgram", "tls"].includes(norm(s)));
     assert.deepEqual(bad, [], `${f} must not import network modules`);
   }

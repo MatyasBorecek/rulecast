@@ -9,6 +9,7 @@ import { runInit } from "./init.js";
 import { runSync } from "./sync.js";
 import { createDefaultRegistry } from "../adapters/index.js";
 import { runSkills } from "./skills/index.js";
+import { runAudit } from "./audit.js";
 import { runUi } from "./ui.js";
 import { isSkillsError } from "../skills/errors.js";
 import { errDoc, jsonLine } from "../skills/envelope.js";
@@ -33,8 +34,14 @@ const PHASES: Record<CommandName, string> = {
   init: "S3" /* implemented */,
   import: "S6" /* implemented */,
   skills: "S9-S11",
+  audit: "S13",
   ui: "S12",
 };
+
+/** Commands whose documents use the envelope of `src/skills/envelope.ts`. */
+const ENVELOPED: ReadonlySet<CommandName> = new Set<CommandName>(["skills", "audit", "ui"]);
+
+const fullName = (command: CommandName, sub?: string): string => (command === "skills" && sub ? `skills ${sub}` : command);
 
 /** Runs the CLI and returns the exit code. Never calls `process.exit` and never throws for user errors. */
 export async function main(argv: readonly string[], io: CliIo): Promise<number> {
@@ -48,11 +55,9 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       io.stdout(parsed.command ? commandHelp(parsed.command, parsed.sub) : topLevelHelp());
       return EXIT_OK;
     case "usage-error": {
-      const skillsLike = parsed.command === "skills" || parsed.command === "ui";
       if (argv.includes("--json")) {
-        if (skillsLike) {
-          const name = parsed.command === "ui" ? "ui" : `skills${parsed.sub ? ` ${parsed.sub}` : ""}`;
-          io.stdout(jsonLine(errDoc(name, "E-USAGE", parsed.message)));
+        if (parsed.command && ENVELOPED.has(parsed.command)) {
+          io.stdout(jsonLine(errDoc(fullName(parsed.command, parsed.sub), "E-USAGE", parsed.message)));
         } else {
           io.stdout(`${JSON.stringify({ schema: 1, ok: false, error: { code: "E-USAGE", message: parsed.message } })}\n`);
         }
@@ -68,12 +73,12 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         if (parsed.command === "init") return await runInit(parsed, io);
         if (parsed.command === "import") return await runImport(parsed, io);
         if (parsed.command === "skills") return await runSkills(parsed, io);
+        if (parsed.command === "audit") return await runAudit(parsed, io);
         if (parsed.command === "ui") return await runUi(parsed, io);
       } catch (err) {
         if (isSkillsError(err)) {
           // User-facing skills failure (E-NOT-IMPLEMENTED from a contract stub included): its own code, exit 2.
-          const name = parsed.command === "ui" ? "ui" : `skills ${parsed.sub ?? ""}`.trim();
-          if (parsed.global.json) io.stdout(jsonLine(errDoc(name, err.code, err.message, err.hint)));
+          if (parsed.global.json) io.stdout(jsonLine(errDoc(fullName(parsed.command, parsed.sub), err.code, err.message, err.hint)));
           io.stderr(`${err.code}: ${err.message}\n${err.hint ? `  hint: ${err.hint}\n` : ""}`);
           return EXIT_ERROR;
         }

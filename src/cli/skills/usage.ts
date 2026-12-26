@@ -1,19 +1,13 @@
 // Owner: S11. `rulecast skills usage` (experimental), design §17.11.
-import { formatDiagnostic, type Diagnostic } from "../../diagnostics.js";
 import { okDoc, jsonLine } from "../../skills/envelope.js";
 import type { Inventory, SkillsEnv, UsageReport } from "../../skills/model.js";
 import { sanitizeLine } from "../../skills/text.js";
 import { readUsage } from "../../skills/transcripts.js";
-import { formatSuspect, parseSince } from "../../skills/usage.js";
+import { parseSince } from "../../skills/usage.js";
 import type { CliIo } from "../main.js";
 import type { Run } from "../run-context.js";
+import { transcriptNotes } from "../transcript-notes.js";
 import { skillsContext } from "./context.js";
-
-export const EXPERIMENTAL_NOTE: Diagnostic = {
-  code: "I-USAGE-EXPERIMENTAL",
-  severity: "info",
-  message: "`skills usage` is experimental: it reads Claude Code's undocumented transcript format and may change or miss uses",
-};
 
 const pad = (s: string, n: number): string => (s.length >= n ? s : s + " ".repeat(n - s.length));
 
@@ -42,18 +36,9 @@ export async function runSkillsUsageWith(parsed: Run, io: CliIo, env: SkillsEnv,
   const since = typeof parsed.options["since"] === "string" ? parseSince(parsed.options["since"], env.now()) : undefined;
   const report = await readUsage(env, { ...(since ? { since } : {}), cache: parsed.options["cache"] === true, ...(inv ? { inv } : {}) });
 
-  const diags: Diagnostic[] = [EXPERIMENTAL_NOTE];
-  if (formatSuspect(report)) {
-    diags.push({
-      code: "W-USAGE-FORMAT",
-      severity: "warning",
-      message: `${report.linesSkipped} of ${report.linesRead} transcript lines were not understood: the format probably changed, so this report may be incomplete`,
-      hint: "update rulecast, or report the change",
-    });
-  }
   if (parsed.global.json) io.stdout(jsonLine(okDoc("usage", report)));
   else io.stdout(formatTable(report));
-  for (const d of diags) io.stderr(`${formatDiagnostic(d)}\n`);
+  io.stderr(transcriptNotes("skills usage", "uses", report));
   return 0;
 }
 

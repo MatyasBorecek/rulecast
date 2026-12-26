@@ -146,6 +146,7 @@ Details, the drift kinds and a workflow: [docs/ci.md](docs/ci.md).
 | `rulecast skills enable <name\|id>` | undo `disable` |
 | `rulecast skills restore [run-id]` | list write runs, or put one run's backups back |
 | `rulecast skills usage` | count skill uses in your local Claude Code transcripts (experimental; `--since`, `--cache`) |
+| `rulecast audit` | how your Claude Code sessions went against the period before: context size, compactions, cost, tool errors, commits without a check (experimental; `--since`, `--until`) |
 | `rulecast ui` | a local web page over the same inventory (experimental; `--port`, `--open`) |
 
 `rulecast <command> --help` lists every flag. Writing a new adapter: [docs/adapters.md](docs/adapters.md).
@@ -175,6 +176,24 @@ rulecast skills move deploy --to project --dry-run
   `127.0.0.1` only, is reachable only through the one-time link it prints, and stops after 30 minutes without use.
 
 Full specification: [docs/design.md §17](docs/design.md#17-skill-inventory-and-management-s9s12).
+
+## Transcript reports (experimental)
+
+Rules and skills only help when you see what goes wrong. `rulecast audit` reads your local Claude Code transcripts and
+compares a period with the one before it, so a bad setting or a growing context shows up as a changed number.
+
+```sh
+rulecast audit                       # the last 30 days against the 30 before
+rulecast audit --since 7d --json
+```
+
+- **Local and read-only:** nothing is sent, stored or changed. The audit prints numbers, tool names, project folder names
+  and session ids, never prompt text, commands or paths.
+- **Experimental:** the transcript format is undocumented and may change. The cost is Claude Code's own API-equivalent
+  figure, not a bill. Claude Code deletes transcripts after 30 days by default (`cleanupPeriodDays`), which also limits
+  the comparison.
+
+Definitions: [docs/design.md §18](docs/design.md#18-transcript-reports-audit-and-repeats-s13-experimental).
 
 ## How it compares
 
