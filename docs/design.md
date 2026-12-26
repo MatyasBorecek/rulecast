@@ -2078,10 +2078,12 @@ Local and deterministic: no model, no network, the same input gives the same out
    small bilingual lexicon: actions ("write, post, comment", "commit", "test"), style ("briefly", "in Czech"), well-known
    services and stop words. Misspellings map to the nearest lexicon word or frequent word within one edit (insert,
    delete, replace, swap). A negation ("do not", "never", Czech `ne-`, `nic`, `bez`) turns the clause into a prohibition.
-4. **Groups.** A clause belongs to every pair of its terms, with its polarity. The pair found in most sessions becomes a
-   candidate and takes its clauses; this repeats until no pair reaches `--min-sessions` (default 3). A request needs an
-   action or style term, so topics alone never group.
-5. **Suggestion.** A prohibition of an action a hook can block (writing to a service, commit, push, delete) is a `hook`;
+4. **Groups.** A clause belongs to every pair of its terms, with its polarity. A style ("briefly") and a prohibited
+   commit, push, merge, deploy or delete also count on their own, whatever stands next to them. The pair or single term
+   found in most sessions becomes a candidate and takes its clauses; this repeats until none reaches `--min-sessions`
+   (default 3). A request needs a style, or an action among its first two terms, so topics and most statements never
+   group. "I don't ..." is a statement, not a prohibition.
+5. **Suggestion.** A prohibition of an action a hook can block (writing to a service, commit, push, merge, deploy, delete) is a `hook`;
    any other prohibition and every style or "always" instruction is a `rule`; a repeated request is a `skill`.
 
 Each candidate has a representative text, up to three other wordings, the count of prompts and sessions and the first
@@ -2102,7 +2104,7 @@ configuration are not checked (roadmap).
 | Path | Notes |
 |---|---|
 | `src/skills/transcripts.ts` | the reader (18.1), I/O |
-| `src/insights/line.ts`, `window.ts`, `audit.ts`, `repeats.ts`, `lexicon.ts` | pure (purity test) |
+| `src/insights/line.ts`, `window.ts`, `audit.ts`, `repeats.ts`, `lexicon.ts`, `redact.ts` | pure (purity test) |
 | `src/skills/instruction-files.ts` | 18.5, I/O |
 | `src/cli/audit.ts`, `src/cli/repeats.ts` | commands |
 

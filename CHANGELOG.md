@@ -54,6 +54,10 @@ milestones (S3 to S5) and are folded into this entry.
   one before: sessions, context size at start and at peak, compactions by month and size, API-equivalent cost and the
   most expensive sessions, tool errors by kind, and coding sessions that committed without running a check (`--since`,
   `--until`, `--json`). Copied history of forked and resumed sessions is counted once.
+- `rulecast repeats` (experimental, design section 18), additive: lists instructions typed in several sessions, also when
+  worded differently or misspelled (Czech and English), as candidates for a rule, hook or skill, with the number of
+  prompts and sessions and the first and last date (`--since`, `--until`, `--min-sessions`, `--json`). Local and
+  deterministic: no model, no network; text injected by tools or other sessions is left out and credentials are redacted.
 - `rulecast skills usage` also reads the transcripts of subagents started by a workflow, so counts can be higher.
 
 ### Fixed

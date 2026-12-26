@@ -10,6 +10,7 @@ import { runSync } from "./sync.js";
 import { createDefaultRegistry } from "../adapters/index.js";
 import { runSkills } from "./skills/index.js";
 import { runAudit } from "./audit.js";
+import { runRepeats } from "./repeats.js";
 import { runUi } from "./ui.js";
 import { isSkillsError } from "../skills/errors.js";
 import { errDoc, jsonLine } from "../skills/envelope.js";
@@ -35,11 +36,12 @@ const PHASES: Record<CommandName, string> = {
   import: "S6" /* implemented */,
   skills: "S9-S11",
   audit: "S13",
+  repeats: "S13",
   ui: "S12",
 };
 
 /** Commands whose documents use the envelope of `src/skills/envelope.ts`. */
-const ENVELOPED: ReadonlySet<CommandName> = new Set<CommandName>(["skills", "audit", "ui"]);
+const ENVELOPED: ReadonlySet<CommandName> = new Set<CommandName>(["skills", "audit", "repeats", "ui"]);
 
 const fullName = (command: CommandName, sub?: string): string => (command === "skills" && sub ? `skills ${sub}` : command);
 
@@ -74,6 +76,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         if (parsed.command === "import") return await runImport(parsed, io);
         if (parsed.command === "skills") return await runSkills(parsed, io);
         if (parsed.command === "audit") return await runAudit(parsed, io);
+        if (parsed.command === "repeats") return await runRepeats(parsed, io);
         if (parsed.command === "ui") return await runUi(parsed, io);
       } catch (err) {
         if (isSkillsError(err)) {

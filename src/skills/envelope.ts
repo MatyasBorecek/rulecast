@@ -2,9 +2,9 @@
 import type { ErrDoc, OkDoc } from "./model.js";
 
 /** Top-level commands that use this envelope. */
-const TOP_LEVEL = new Set(["ui", "skills", "audit"]);
+const TOP_LEVEL = new Set(["ui", "skills", "audit", "repeats"]);
 
-/** `command` is a skills subcommand ("list") or a full name ("skills list", "ui", "audit"); bare subcommands get the "skills " prefix. */
+/** `command` is a skills subcommand ("list") or a full name ("skills list", "ui", "audit", "repeats"); bare subcommands get the "skills " prefix. */
 export function okDoc<T>(command: string, data: T): OkDoc<T> {
   return { schema: 1, ok: true, command: fullCommand(command), data };
 }

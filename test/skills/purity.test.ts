@@ -66,7 +66,7 @@ test("pure skills modules do not touch fs or http, transitively", () => {
 });
 
 test("usage, transcripts and the reports over them never reach the network", () => {
-  for (const f of ["skills/usage.ts", "skills/transcripts.ts", "cli/audit.ts", ...filesUnder("insights")]) {
+  for (const f of ["skills/usage.ts", "skills/transcripts.ts", "cli/audit.ts", "cli/repeats.ts", ...filesUnder("insights")]) {
     const bad = imports(f).filter((s) => ["net", "http", "https", "http2", "dgram", "tls"].includes(norm(s)));
     assert.deepEqual(bad, [], `${f} must not import network modules`);
   }

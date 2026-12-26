@@ -6,7 +6,7 @@ import { main } from "../src/cli/main.js";
 import { SKILLS_SUBS } from "../src/cli/options.js";
 
 const readme = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
-const COMMANDS = ["sync", "check", "init", "import", "skills", "audit", "ui"];
+const COMMANDS = ["sync", "check", "init", "import", "skills", "audit", "repeats", "ui"];
 const SUBS: readonly string[] = SKILLS_SUBS;
 
 async function help(...argv: string[]): Promise<string> {

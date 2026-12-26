@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 
-export type CommandName = "sync" | "check" | "init" | "import" | "skills" | "audit" | "ui";
-export const COMMANDS: readonly CommandName[] = ["sync", "check", "init", "import", "skills", "audit", "ui"];
+export type CommandName = "sync" | "check" | "init" | "import" | "skills" | "audit" | "repeats" | "ui";
+export const COMMANDS: readonly CommandName[] = ["sync", "check", "init", "import", "skills", "audit", "repeats", "ui"];
 
 /** Subcommands of `rulecast skills`. Frozen with the skills contract; phases may not add any. */
 export type SkillsSub = "list" | "show" | "doctor" | "cost" | "move" | "copy" | "disable" | "enable" | "restore" | "usage";
@@ -59,6 +59,11 @@ export const COMMAND_OPTIONS: Record<CommandName, OptionTable> = {
   audit: {
     since: { type: "string", value: "date|Nd", help: "start: YYYY-MM-DD (local midnight) or N days ago (default: 30d)" },
     until: { type: "string", value: "date|Nd", help: "end: YYYY-MM-DD (that day included) or N days ago (default: now)" },
+  },
+  repeats: {
+    since: { type: "string", value: "date|Nd", help: "start: YYYY-MM-DD (local midnight) or N days ago (default: everything)" },
+    until: { type: "string", value: "date|Nd", help: "end: YYYY-MM-DD (that day included) or N days ago (default: now)" },
+    "min-sessions": { type: "string", value: "n", help: "list what was typed in at least <n> sessions (default: 3)" },
   },
   ui: {
     port: { type: "string", value: "n", help: "port on 127.0.0.1 (default: 0 = any free port)" },
@@ -138,6 +143,7 @@ export const COMMAND_SUMMARY: Record<CommandName, { args: string; summary: strin
   import: { args: "[repo]", summary: "turn an existing repo's native files into a source" },
   skills: { args: "<subcommand>", summary: "inventory and manage Claude Code skills" },
   audit: { args: "", summary: "report how your Claude Code sessions went, against the period before (experimental)" },
+  repeats: { args: "", summary: "list instructions you keep retyping, as candidates for a rule, hook or skill (experimental)" },
   ui: { args: "", summary: "local web UI for skills (experimental)" },
 };
 
@@ -252,13 +258,17 @@ export function parseCommandLine(argv: readonly string[]): ParsedCommandLine {
   if (command === "check" && typeof v["mode"] === "string" && !["stealth", "commit"].includes(v["mode"])) {
     return { kind: "usage-error", message: `--mode must be "stealth" or "commit" (got "${v["mode"]}")`, command };
   }
-  if (command === "audit") {
+  if (command === "audit" || command === "repeats") {
     if (parsed.positionals.length > 0) return { kind: "usage-error", message: `${command} takes no arguments`, command };
     for (const name of ["since", "until"]) {
       const value = v[name];
       if (typeof value === "string" && !isSinceValue(value)) {
         return { kind: "usage-error", message: `--${name} must be an ISO date (2026-01-31) or a number of days (30d) (got "${value}")`, command };
       }
+    }
+    const min = v["min-sessions"];
+    if (typeof min === "string" && !/^[1-9]\d{0,5}$/.test(min)) {
+      return { kind: "usage-error", message: `--min-sessions must be a positive integer (got "${min}")`, command };
     }
   }
   if (command === "ui") {

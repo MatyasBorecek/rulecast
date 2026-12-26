@@ -147,6 +147,7 @@ Details, the drift kinds and a workflow: [docs/ci.md](docs/ci.md).
 | `rulecast skills restore [run-id]` | list write runs, or put one run's backups back |
 | `rulecast skills usage` | count skill uses in your local Claude Code transcripts (experimental; `--since`, `--cache`) |
 | `rulecast audit` | how your Claude Code sessions went against the period before: context size, compactions, cost, tool errors, commits without a check (experimental; `--since`, `--until`) |
+| `rulecast repeats` | instructions you keep retyping, as candidates for a rule, hook or skill (experimental; `--since`, `--until`, `--min-sessions`) |
 | `rulecast ui` | a local web page over the same inventory (experimental; `--port`, `--open`) |
 
 `rulecast <command> --help` lists every flag. Writing a new adapter: [docs/adapters.md](docs/adapters.md).
@@ -181,14 +182,25 @@ Full specification: [docs/design.md §17](docs/design.md#17-skill-inventory-and-
 
 Rules and skills only help when you see what goes wrong. `rulecast audit` reads your local Claude Code transcripts and
 compares a period with the one before it, so a bad setting or a growing context shows up as a changed number.
+`rulecast repeats` finds what you type again and again, so you can write it down once:
 
 ```sh
 rulecast audit                       # the last 30 days against the 30 before
 rulecast audit --since 7d --json
+rulecast repeats                     # everything typed in 3 or more sessions
 ```
 
-- **Local and read-only:** nothing is sent, stored or changed. The audit prints numbers, tool names, project folder names
-  and session ids, never prompt text, commands or paths.
+```text
+  1. "do not write anything to Jira"
+     hook: 12 prompt(s) in 11 session(s), 2026-05-04 to 2026-06-26
+     also "dont comment in jira", "nic nepiš do Jiry"
+```
+
+- **Local and read-only:** nothing is sent, stored or changed, and no model is involved. The audit prints numbers, tool
+  names, project folder names and session ids, never prompt text, commands or paths. `repeats` prints your own wording
+  (credentials redacted), so look before you share its output.
+- **Words, not meaning:** `repeats` groups by a small Czech and English word list and tolerates typos. Other languages
+  only group when the words are the same. The suggested home is a hint; rulecast writes nothing for you.
 - **Experimental:** the transcript format is undocumented and may change. The cost is Claude Code's own API-equivalent
   figure, not a bill. Claude Code deletes transcripts after 30 days by default (`cleanupPeriodDays`), which also limits
   the comparison.
