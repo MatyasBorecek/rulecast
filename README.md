@@ -138,7 +138,7 @@ Details, the drift kinds and a workflow: [docs/ci.md](docs/ci.md).
 | `rulecast import [repo] --to <dir>` | turn an existing `.claude/`, `.cursor/rules`, `.github/instructions` or `AGENTS.md` setup into a source folder |
 | `rulecast skills list` | every Claude Code skill and command on this machine, with scope, owner and override (`--scope`, `--root`, `--plugins`) |
 | `rulecast skills show <name\|id>` | the winning copy, shadowed copies and a per-file comparison |
-| `rulecast skills doctor` | duplicates, drift, shadowing, frontmatter and listing-budget problems (`--strict`; exit 1 on findings) |
+| `rulecast skills doctor` | duplicates, drift, shadowing, frontmatter and listing-budget problems, instruction files that are not UTF-8 (`--strict`; exit 1 on findings) |
 | `rulecast skills cost` | the size of the always-loaded skill listing against the budget (`--context`) |
 | `rulecast skills move <name\|id> --to <dest>` | move a skill between personal scope and a repo (`--dry-run`, `--replace`, `--allow-tracked`) |
 | `rulecast skills copy <name\|id> --to <dest>` | the same, keeping the original |

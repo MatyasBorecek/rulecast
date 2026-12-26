@@ -1079,7 +1079,7 @@ on Windows, macOS and Linux.
 | S10 | skill moves and toggles, 1.2.0 (planned) | §17.6, §17.9, §17.10 | §17.17 q. 1–3 |
 | S11 | skill usage report, experimental, 1.3.0 (planned) | §17.11 | §17.17 q. 5 |
 | S12 | local UI, experimental, 1.4.0 (planned) | §17.12 | contract only (fixtures via `makeInventory`) |
-| S13 | `audit` and `repeats`, experimental (planned) | §18 | the transcript reader of §17.11 |
+| S13 | `audit` and `repeats`, experimental; encoding check in `skills doctor` | §18 | the transcript reader of §17.11 |
 
 ---
 

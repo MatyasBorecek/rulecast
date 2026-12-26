@@ -52,3 +52,15 @@ maintainer with the tool installed.
 27. Simulating missing features (skills as rules for Cursor): a deliberate non-goal for now.
 28. MCP, hooks and permissions: out of scope until there is real demand.
 29. Skill inventory and management (`rulecast skills …`, `rulecast ui`): built as S9–S12 (design §17), unreleased.
+30. Transcript reports (`rulecast audit`, `rulecast repeats`) and the encoding check of instruction files: built as S13
+    (design §18), experimental, unreleased.
+31. `skills doctor`: check hooks in the Claude Code settings files (command missing, script not executable, a matcher
+    that matches no tool, a hook that fails or times out in the transcripts).
+32. `skills doctor`: check MCP configuration (command missing, server that never starts, the same server configured in
+    several scopes, tools that take much context and are never called).
+33. `repeats`: compare candidates with the rules and skills that already exist, so an instruction that has a rule and is
+    still retyped is reported as a rule that does not work.
+34. `repeats`: word lists for more languages (`src/insights/lexicon.ts`).
+35. Speed of the nested skill scan on a large workspace root: since the depth limit cuts one branch only, the walk visits
+    far more folders and can reach the time limit. Looking for `.claude` in the folder listing instead of a separate
+    `stat` per folder should help. A repo that is only deeper than the limit may not deserve a warning each.
