@@ -198,6 +198,29 @@ test("T-SKL-05 frontmatter problems are listed with W-SKILL-FRONTMATTER", async 
   assert.ok(!codes(byName(i, "fine")).includes("W-SKILL-FRONTMATTER"));
 });
 
+test("T-SKL-05 invalid YAML with a description is reported as unreadable for other tools, not as a missing description", async (t) => {
+  const e = await setup(t);
+  await makeClaudeHome(e, {
+    "skills/colon/SKILL.md": "---\r\nname: colon\r\ndescription: Deploys the shop. Use for: staging, production\r\n---\r\nBody\r\n",
+    "skills/quotes/SKILL.md": '---\nname: quotes\ndescription: "Say "deploy" to start"\n---\nBody\n',
+    "skills/nodesc/SKILL.md": "---\nname: nodesc\nnote: Use for: nothing\n---\ndescription: this line is body text\n",
+    "skills/quoted/SKILL.md": "---\nname: quoted\ndescription: 'Deploys the shop. Use for: staging'\n---\nBody\n",
+  });
+  const i = await inv(e, e.root);
+  for (const n of ["colon", "quotes"]) {
+    const entry = byName(i, n);
+    assert.deepEqual(codes(entry), ["W-SKILL-FRONTMATTER"], n);
+    const d = entry.diagnostics[0]!;
+    assert.match(d.message, /not valid YAML/);
+    assert.match(d.message, /strict YAML parsers and other tools cannot/);
+    assert.doesNotMatch(d.message, /cannot decide/);
+    assert.match(d.hint ?? "", /quotes/);
+    assert.equal(d.line, 3);
+  }
+  assert.deepEqual(codes(byName(i, "nodesc")).sort(), ["W-SKILL-FRONTMATTER", "W-SKILL-NO-DESCRIPTION"]);
+  assert.deepEqual(codes(byName(i, "quoted")), []);
+});
+
 test("T-SKL-06 case clash, reserved names, name characters", async (t) => {
   const e = await setup(t);
   await makeClaudeHome(e, {

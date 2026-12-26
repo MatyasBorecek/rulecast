@@ -123,6 +123,8 @@ export const isReservedName = (name: string): boolean => {
 
 interface Meta {
   frontmatter: Record<string, unknown>;
+  /** The YAML does not parse, but the block has a `description:` line: it exists, only strict parsers cannot read it. */
+  unreadDescription?: boolean;
   diagnostics: Diagnostic[];
 }
 
@@ -160,6 +162,7 @@ function decodeMeta(bytes: Uint8Array, path: PosixPath, lines: number, wantLong:
   }
   const fm = parseFrontmatter(head);
   let data: Record<string, unknown> = {};
+  let unreadDescription = false;
   if (fm.present) {
     const unclosed = fm.errors.find((e) => e.code === "E-FM-UNCLOSED");
     if (unclosed) {
@@ -173,7 +176,15 @@ function decodeMeta(bytes: Uint8Array, path: PosixPath, lines: number, wantLong:
       });
     } else if (fm.errors.length > 0) {
       const e = fm.errors[0] as { message: string; line: number };
-      diags.push({ code: "W-SKILL-FRONTMATTER", severity: "warning", message: `frontmatter does not parse: ${e.message}`, path, line: e.line, hint: "fix the YAML between the `---` lines" });
+      diags.push({
+        code: "W-SKILL-FRONTMATTER",
+        severity: "warning",
+        message: `frontmatter is not valid YAML (${e.message.replace(/^invalid YAML: /, "")}); Claude Code may still read it leniently, but strict YAML parsers and other tools cannot`,
+        path,
+        line: e.line,
+        hint: "put values that contain `: `, ` #` or quotes in single quotes (write `'` inside as `''`)",
+      });
+      unreadDescription = head.split("\n", fm.bodyLine - 2).some((l) => /^description[ \t]*:[ \t]*\S/.test(l));
     } else {
       data = fm.data;
     }
@@ -199,7 +210,7 @@ function decodeMeta(bytes: Uint8Array, path: PosixPath, lines: number, wantLong:
     }
   }
   if (wantLong && lines > LONG_SKILL_LINES) diags.push(longDiag(path, lines));
-  return { frontmatter: data, diagnostics: diags };
+  return { frontmatter: data, diagnostics: diags, ...(unreadDescription ? { unreadDescription } : {}) };
 }
 
 const longDiag = (path: PosixPath, lines: number): Diagnostic => ({
@@ -362,7 +373,7 @@ async function loadSkill(folderAbs: string, root: PosixPath, folderName: string,
   }
   nameChecks(baseName, folderName, skillPath, diagnostics);
   const description = str(fm["description"]);
-  if (description === undefined || description.trim() === "") {
+  if ((description === undefined || description.trim() === "") && !meta.unreadDescription) {
     diagnostics.push({ code: "W-SKILL-NO-DESCRIPTION", severity: "warning", message: "SKILL.md has no description; Claude cannot decide when to use it", path: skillPath, hint: "add `description:` to the frontmatter" });
   }
   const { chars, capped } = listing(description, str(fm["when_to_use"]));

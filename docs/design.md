@@ -1304,7 +1304,8 @@ printed). "Inferred" = stated indirectly; "unverified" = not stated anywhere rea
 | Skill entries may be symlinks | Confirmed |
 | Reserved: names `anthropic-skills` and `anthropic-skills:*`; `<claudeHome>/skills/synced/` (claude.ai sync, not to be hand-edited); `skills/.trash/` exists | Confirmed |
 | Name refuses control, zero-width, bidi and private-use characters, any blank other than a single space between words, and `<` `>` | Confirmed |
-| Identity: frontmatter `name`, default the folder; frontmatter is read only when `---` is line 1; bad YAML still loads the skill without metadata; unknown keys ignored; frontmatter booleans accept yes/no/on/off/1/0 | Confirmed |
+| Identity: frontmatter `name`, default the folder; frontmatter is read only when `---` is line 1; bad YAML still loads the skill without metadata (but see the next row); unknown keys ignored; frontmatter booleans accept yes/no/on/off/1/0 | Confirmed |
+| Claude Code reads some invalid YAML leniently: a skill whose `description` holds an unquoted `: ` still shows its description and triggers. Strict parsers (rulecast, other tools) reject the whole block | Observed locally, **undocumented** |
 | Plugins: root `<claudeHome>/plugins` (moved by `CLAUDE_CONFIG_DIR` or `CLAUDE_CODE_PLUGIN_CACHE_DIR`); versions in `cache/<marketplace>/<plugin>/<version>/`, several may coexist (orphaned ones kept 14 days); the active path is `installPath` in `installed_plugins.json` (`{version:2, plugins:{"<name>@<marketplace>":[{scope, installPath, version, …}]}}`, an **array** per id); enabled state `enabledPlugins["<name>@<marketplace>"]` (boolean) merged across settings; unset means the manifest `defaultEnabled` (default true) | Confirmed; which file `CLAUDE_CODE_PLUGIN_CACHE_DIR` moves is **inferred** |
 | Other plugin origins: `@inline` (`--plugin-dir`), `@skills-dir` (a folder inside a skills dir with `.claude-plugin/plugin.json`), `@synced` (`plugins/synced/`, no install record). Plugin skills: `skills/<name>/SKILL.md` plus dirs named by the manifest `skills` key; a plugin with only a root `SKILL.md` is one skill; always invoked as `/<plugin>:<skill>` | Confirmed |
 | `skillOverrides: {"<name>": "on"\|"name-only"\|"user-invocable-only"\|"off"}`, missing = `on`; matched by name only in user, project and local settings; `/skills` writes `.claude/settings.local.json`; in managed settings or a `--settings` file an alias entry can only restrict; plugin skills are not affected | Confirmed |
@@ -1565,7 +1566,7 @@ reused as they are: `E-TARGET-MISSING`, `E-TARGET-NOT-ROOT` (a `--to` path that 
 | `E-UI-PORT` | E | S12 | the requested port is busy; no fallback |
 | `W-SKILL-SHADOWED` | W | S9 | same name in several scopes; winner and losers listed |
 | `W-SKILL-DRIFT` | W | S9 | same name, different `hash` across scopes or repos |
-| `W-SKILL-NO-DESCRIPTION` | W | S9 | missing `description` (existing code, §3) |
+| `W-SKILL-NO-DESCRIPTION` | W | S9 | missing `description` (existing code, §3); not reported when the YAML does not parse but the block has a `description:` line (`W-SKILL-FRONTMATTER` covers it) |
 | `W-SKILL-DESC-TRUNCATED` | W | S9 | `description` + `when_to_use` over the per-entry cap |
 | `W-SKILL-FRONTMATTER` | W | S9 | `---` not on line 1, frontmatter not closed within 64 KiB, or YAML that does not parse |
 | `W-SKILL-NAME-MISMATCH` | W | S9 | frontmatter `name` differs from the folder (existing code, §3) |

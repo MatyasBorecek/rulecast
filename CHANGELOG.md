@@ -51,6 +51,15 @@ milestones (S3 to S5) and are folded into this entry.
   - New diagnostic codes, all registered in `SKILLS_CODES` (design 17.8): `E-USAGE`, `E-TEST-GUARD`,
     `I-SKILL-RECOVERED`, the `E-UI-*` HTTP codes and the skills codes listed there.
 
+### Fixed
+
+- `skills doctor`: frontmatter that is not valid YAML (for example an unquoted `: ` in `description`) is no longer also
+  reported as a missing description. The finding now says that strict YAML parsers and other tools cannot read it, and
+  suggests quoting.
+- Skill discovery: a branch deeper than the depth limit no longer ends the search for nested `.claude/skills` in the
+  rest of the repo, and `W-SCAN-TRUNCATED` names the limit that was hit.
+- `rulecast ui`: the Skills and Doctor pages show only the selected repo plus the personal, managed and plugin scopes.
+
 ### Changed (frozen formats)
 
 - Manifest (`schema` stays 1): seed entries may carry `deleted: true` (tombstone); entries may have `kind: "block"`
