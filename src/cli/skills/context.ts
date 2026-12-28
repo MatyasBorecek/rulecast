@@ -4,13 +4,14 @@ import { discover } from "../../skills/discover.js";
 import { skillsEnv } from "../../skills/env.js";
 import type { DiscoverOptions, Inventory, ResolveResult, Scope, SkillsEnv } from "../../skills/model.js";
 import { toPosix } from "../../skills/paths.js";
+import { realPosix } from "../../skills/repos.js";
 import { resolve } from "../../skills/resolve.js";
 import type { CliIo } from "../main.js";
 import type { Run } from "../run-context.js";
 
 export interface SkillsContext {
   env: SkillsEnv;
-  /** From `--cwd`, `--config`, `--root`, `--plugins`, `--scope`. */
+  /** From `--cwd` (as a real path), `--config`, `--root`, `--plugins`, `--scope`. */
   opts: DiscoverOptions;
   inv: Inventory;
   /** The `--cwd` view. */
@@ -35,7 +36,8 @@ export function discoverOptions(parsed: Run, io: CliIo): DiscoverOptions {
 /** Builds `skillsEnv(io.env)`, the discover options, the inventory and the `--cwd` resolution. */
 export async function skillsContext(parsed: Run, io: CliIo): Promise<SkillsContext> {
   const env = skillsEnv(io.env);
-  const opts = discoverOptions(parsed, io);
+  const given = discoverOptions(parsed, io);
+  const opts = { ...given, cwd: await realPosix(given.cwd) };
   const inv = await discover(opts, env);
   const res = resolve(inv, opts.cwd);
   return { env, opts, inv, res };

@@ -11,6 +11,9 @@ import { repoId, toNative, toPosix } from "./paths.js";
 
 const exists = (p: string): Promise<boolean> => stat(p).then(() => true, () => false);
 
+/** The real path of `p`: links and Windows short (8.3) names resolved, as in `RepoRef.root`. `p` itself when missing. */
+export const realPosix = (p: PosixPath): Promise<PosixPath> => realpath(toNative(p)).then((r) => toPosix(r), () => p);
+
 /** Walks up from `start` (native) for a `.git` entry; returns the native repo root. No subprocess. */
 export async function gitRootUp(start: string): Promise<string | undefined> {
   let dir = resolve(start);

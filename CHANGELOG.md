@@ -64,6 +64,8 @@ milestones (S3 to S5) and are folded into this entry.
 
 ### Fixed
 
+- `skills` commands and `ui`: a working directory reached through a link or a Windows short (8.3) name is now recognised as
+  part of its repo. Before, the repo's skills lost their place in the resolution and `E-SKILL-CWD` did not protect it.
 - `skills doctor`: frontmatter that is not valid YAML (for example an unquoted `: ` in `description`) is no longer also
   reported as a missing description. The finding now says that strict YAML parsers and other tools cannot read it, and
   suggests quoting.

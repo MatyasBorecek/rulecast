@@ -596,6 +596,11 @@ test("T-SKL-34 a working directory inside the source is E-SKILL-CWD", async () =
     const p = await check(s, planMove(inv, e.id, { scope: "project", repo: s.repo }, ctx(s, "r1")), inv, { cwds: [join(srcN, "sub")] });
     assert.ok(p.blocked);
     assert.ok(codes(p).includes("E-SKILL-CWD"));
+    // The same directory reached through a link is protected too.
+    const link = join(s.t.root, "link");
+    await symlink(srcN, link, "junction");
+    const q = await check(s, planMove(inv, e.id, { scope: "project", repo: s.repo }, ctx(s, "r2")), inv, { cwds: [join(link, "sub")] });
+    assert.ok(codes(q).includes("E-SKILL-CWD"));
   } finally {
     await s.t.cleanup();
   }

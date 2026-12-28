@@ -1343,7 +1343,8 @@ flag that rulecast cannot see on disk and are not modelled.
 **Known repos** (`knownRepos`, no source needed): the consumer config's `targets` and `workspace` (§10, config is
 optional), every `--root <dir>` scanned for dirs containing `.claude/skills` or `.claude/commands`, and the git
 toplevel of `--cwd`. Deduplicated with `pathKey`; each `RepoRef` records `via` and `id` (12 hex of sha256 over the
-fold key of the root).
+fold key of the root). Roots are real paths, so the cwd is made one too before anything is compared with them (links,
+Windows 8.3 names).
 
 **Plugins.** A folder inside a skills dir that contains `.claude-plugin/plugin.json` is a plugin (`@skills-dir`),
 not a skill. A plugin's skills are `skills/<name>/SKILL.md` plus the dirs named by its manifest `skills` key; a plugin

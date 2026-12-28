@@ -18,6 +18,7 @@ import type { StoredJournal } from "./journal.js";
 import type { ApplyResult, Inventory, JournalState, Override, PlanStep, PosixPath, SkillEntry, SkillPlan, SkillsEnv } from "./model.js";
 import { SKILLS_SCHEMA } from "./model.js";
 import { toNative, toPosix } from "./paths.js";
+import { realPosix } from "./repos.js";
 import { archiveRoot, computeFingerprint, diag, finalizePlan, overrideDecision, repoOfPath, runDir, scopeBase } from "./plan.js";
 import { bytesHash, overrideInText, putOverrideRecord, readBytes, readOverrideRecord, writeSettingsOverride, editSettingsText } from "./settings-write.js";
 
@@ -744,9 +745,12 @@ export async function checkPlan(plan: SkillPlan, inv: Inventory, env: SkillsEnv,
     if (s.op === "delete-dir") touched.push(s.path);
     if (s.op === "archive") touched.push(s.from);
   }
+  // Either side may be written through a link or a Windows short name.
+  const places = await Promise.all(touched.map(async (t) => ({ t, real: await realPosix(t) })));
   for (const c of opts.cwds) {
     const cp = toPosix(resolve(c), P);
-    const hit = touched.find((t) => insidePath(t, cp));
+    const realCwd = await realPosix(cp);
+    const hit = places.find((x) => insidePath(x.t, cp) || insidePath(x.real, realCwd))?.t;
     if (hit) d.push(diag("E-SKILL-CWD", `the working directory ${cp} is inside ${hit}`, { path: hit, hint: "run the command from another directory" }));
   }
 

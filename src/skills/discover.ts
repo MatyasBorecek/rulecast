@@ -7,7 +7,7 @@ import { attachManagedBy } from "./managed.js";
 import type { DiscoverOptions, Inventory, PosixPath, Scope, SkillEntry, SkillsEnv } from "./model.js";
 import { SKILLS_SCHEMA } from "./model.js";
 import { discoverPlugins } from "./plugins.js";
-import { knownRepos } from "./repos.js";
+import { knownRepos, realPosix } from "./repos.js";
 import { newRootState, SCAN_LIMITS, scanSkillsDirFull, tick } from "./scan.js";
 import { readEnabledPlugins, readOverrides } from "./settings.js";
 import { toNative } from "./paths.js";
@@ -62,7 +62,9 @@ async function nestedSkillDirs(repoRoot: PosixPath, diags: Diagnostic[]): Promis
 }
 
 /** Full inventory: managed, personal, project (per known repo) and plugin scopes, plus every override layer. */
-export async function discover(opts: DiscoverOptions, env: SkillsEnv): Promise<Inventory> {
+export async function discover(options: DiscoverOptions, env: SkillsEnv): Promise<Inventory> {
+  // Repo roots are real paths, so the cwd is compared as one.
+  const opts = { ...options, cwd: await realPosix(options.cwd) };
   const want = (s: Scope): boolean => opts.scopes === undefined || opts.scopes.length === 0 || opts.scopes.includes(s);
   const diagnostics: Diagnostic[] = [];
   const entries: SkillEntry[] = [];
@@ -104,7 +106,7 @@ export async function discover(opts: DiscoverOptions, env: SkillsEnv): Promise<I
       return c === k || c.startsWith(`${k}/`);
     });
     if (!inRepo) {
-      const home = env.claudeHome.endsWith("/.claude") ? parentOf(env.claudeHome) : env.claudeHome;
+      const home = await realPosix(env.claudeHome.endsWith("/.claude") ? parentOf(env.claudeHome) : env.claudeHome);
       let dir: PosixPath = opts.cwd.replace(/\/+$/, "") || "/";
       for (let i = 0; i < 64; i++) {
         if (foldKey(dir) === foldKey(home)) break;

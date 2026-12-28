@@ -1,13 +1,13 @@
 // S9 discovery tests: T-SKL-01, 02, 04, 05, 06, 07, 08 (design §17.14).
 import assert from "node:assert/strict";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { discover } from "../../src/skills/discover.js";
 import type { Inventory, SkillEntry } from "../../src/skills/model.js";
 import { scanSkillsDirFull, SCAN_LIMITS } from "../../src/skills/scan.js";
 import { toPosix } from "../../src/skills/paths.js";
-import { makeClaudeHome, skillMd, tmpSkillsEnv, type TmpSkillsEnv } from "../helpers/skills.js";
+import { makeClaudeHome, runSkillsCli, skillMd, tmpSkillsEnv, type TmpSkillsEnv } from "../helpers/skills.js";
 
 const NOW = "2026-12-13T00:00:00.000Z";
 
@@ -101,7 +101,8 @@ test("T-SKL-01 each scope is discovered, plugins via installPath, synced and ski
   assert.equal(byName(i, "policy").writable, false);
   assert.equal(byName(i, "policy").scope, "managed");
   assert.equal(byName(i, "deploy").writable, true);
-  assert.ok(i.repos.some((x) => x.root === toPosix(r)));
+  const root = toPosix(await realpath(r));
+  assert.ok(i.repos.some((x) => x.root === root));
 });
 
 test("nested discovery skips only over-depth branches and reports the limiting budget", async (t) => {
@@ -145,7 +146,7 @@ test("T-SKL-02 nested skills are namespaced and the walk goes from cwd to the to
   assert.ok(n.includes("apps/api:deploy"));
   assert.ok(n.includes("apps/web/src:deep"));
   assert.equal(byName(i, "apps/web:deploy").namespace, "apps/web");
-  assert.equal(byName(i, "root-skill").repo, toPosix(r));
+  assert.equal(byName(i, "root-skill").repo, toPosix(await realpath(r)));
   assert.ok(!i.entries.some((x) => x.dir.includes("/.git/")));
 });
 
@@ -367,4 +368,19 @@ test("I-SKILL-HASH-SKIPPED: a tree over the hash limit is listed without hashes"
   const clean = await scanSkillsDirFull(toPosix(root), "personal", {});
   assert.ok(!clean.entries.some((x) => x.diagnostics.some((d) => d.code === "I-SKILL-HASH-SKIPPED")));
   assert.notEqual(clean.entries[0]?.hash, null);
+});
+
+test("a cwd reached through a link belongs to its repo", async (t) => {
+  const e = await setup(t);
+  const r = await repo(e, "acme-web", { ".claude/skills/ship/SKILL.md": skillMd("ship", "Ships."), "src/a.txt": "a" });
+  await makeClaudeHome(e, { "skills/ship/SKILL.md": skillMd("ship", "Ships from home.") });
+  const link = join(e.root, "link");
+  // A junction needs no privilege on Windows.
+  await symlink(r, link, "junction");
+  const direct = await runSkillsCli(["skills", "show", "ship", "--json"], { cwd: join(r, "src"), env: e.env });
+  const linked = await runSkillsCli(["skills", "show", "ship", "--json"], { cwd: join(link, "src"), env: e.env });
+  assert.equal(linked.code, 0, linked.stderr);
+  assert.deepEqual(linked.json, direct.json);
+  assert.equal((linked.json as { data: { shadowed: unknown[] } }).data.shadowed.length, 1, "both copies are seen");
+  assert.deepEqual(names(await inv(e, join(link, "src")), "project"), ["ship"]);
 });

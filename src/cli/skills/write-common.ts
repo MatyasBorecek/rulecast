@@ -10,6 +10,7 @@ import { errDoc, jsonLine, okDoc } from "../../skills/envelope.js";
 import { SkillsError } from "../../skills/errors.js";
 import type { PlanContext, PlanStep, SkillPlan, SkillsEnv, SkillTarget, WriteDoc } from "../../skills/model.js";
 import { toNative, toPosix } from "../../skills/paths.js";
+import { realPosix } from "../../skills/repos.js";
 import { sanitizeText } from "../../skills/text.js";
 import type { SkillsContext } from "./context.js";
 import type { CliIo } from "../main.js";
@@ -54,7 +55,8 @@ export async function resolveTarget(value: string, ctx: SkillsContext, io: CliIo
     return { scope: "project", repo };
   }
   const dirNative = resolve(io.cwd, value);
-  const known = ctx.inv.repos.find((r) => foldKey(r.root) === foldKey(toPosix(dirNative, P)));
+  const real = foldKey(await realPosix(toPosix(dirNative, P)));
+  const known = ctx.inv.repos.find((r) => foldKey(r.root) === real);
   if (known) return { scope: "project", repo: known.root };
   let info;
   try {
